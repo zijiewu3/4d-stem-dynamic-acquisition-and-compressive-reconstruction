@@ -841,6 +841,7 @@ class LiveDataTracker(QWidget):
         self.setWindowTitle("Live Data Tracker")
         self._setup_ui()
         self._connect_signals()
+        self.update_images()
 
         # Ensure the window is sized tightly around its contents on startup
         self.adjustSize()
@@ -867,30 +868,18 @@ class LiveDataTracker(QWidget):
             col = idx % 4
 
             # Title label
-            title_lbl = QLabel(cfg["title"])
-            title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            font = title_lbl.font()
-            font.setBold(True)
-            title_lbl.setFont(font)
-            self.title_labels.append(title_lbl)
+            title_lbl = cfg["title"]
 
             # Image label
-            img_lbl = QLabel()
-            img_lbl.setFixedSize(px, px)
-            img_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            img_lbl.setStyleSheet("background-color: black;")
-            self.image_labels.append(img_lbl)
+            img_label = Figure()
+            img_canvas = SaveableFigureCanvas(img_label)
+            
+            self.image_labels.append(img_label)
 
             # Container layout
-            container = QWidget()
-            vbox = QVBoxLayout()
-            vbox.setContentsMargins(0, 0, 0, 0)
-            vbox.setSpacing(5)
-            vbox.addWidget(title_lbl)
-            vbox.addWidget(img_lbl)
-            container.setLayout(vbox)
+            
 
-            grid.addWidget(container, row, col)
+            grid.addWidget(img_canvas, row, col)
 
         # 3. Create a horizontal slider for indexing
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -905,7 +894,7 @@ class LiveDataTracker(QWidget):
         vbox_main.addWidget(self.slider)
 
         # Enforce a fixed‐size layout so that on startup the window wraps tightly
-        vbox_main.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+        #vbox_main.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
 
         self.setLayout(vbox_main)
 
@@ -971,18 +960,19 @@ class LiveDataTracker(QWidget):
                 arr = arr_list[idx]
                 if arr is not None and arr.size != 0:
                     # Apply colormap (returns a QImage)
-                    img = self._apply_colormap(arr, cfg["colormap"])
-                    pix = QPixmap.fromImage(img).scaled(
-                        lbl.width(),
-                        lbl.height(),
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.FastTransformation,
-                    )
-                    lbl.setPixmap(pix)
+                    ax = lbl.gca()
+                    ax.imshow(arr, cmap=cfg["colormap"])
+                    ax.set_title(cfg["title"])
+                    ax.axis('off')
+                    ax.set_aspect('equal')
+                    
                 else:
-                    lbl.clear()
+                    ax = lbl.gca()
+                    ax.clear()
             else:
-                lbl.clear()
+                ax = lbl.gca()
+                ax.clear()
+            lbl.canvas.draw()  # Trigger a repaint of the canvas
 
     def update_images(self):
         """
