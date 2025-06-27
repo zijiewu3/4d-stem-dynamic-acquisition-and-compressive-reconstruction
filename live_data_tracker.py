@@ -945,17 +945,25 @@ class LiveDataTracker(QWidget):
         """
         # Define the eight lists, in the order matching self.image_labels
         lists = [
-            self.data_model.BF_images,
-            self.data_model.ADF_images,
-            self.data_model.CBED_diff_history,
-            self.data_model.acquired_positions_history,
-            self.data_model.inpaint_BF_images,
-            self.data_model.inpaint_ADF_images,
-            self.data_model.inpaint_CBED_diff_history,
-            self.data_model.label_map_history,
+            'BF_images',
+            'ADF_images',
+            'CBED_diff_history',    
+            'acquired_positions_history',
+            'inpaint_BF_images',
+            'inpaint_ADF_images',
+            'inpaint_CBED_diff_history',
+            'label_map_history',
         ]
+        
 
         for lbl, arr_list, cfg in zip(self.image_labels, lists, self.image_configs):
+            if hasattr(self.data_model, arr_list):
+                arr_list = getattr(self.data_model, arr_list)
+            else:
+                ax = lbl.gca()
+                ax.clear()
+                lbl.canvas.draw_idle()  # Trigger a repaint of the canvas
+                continue
             if 0 <= idx < len(arr_list):
                 arr = arr_list[idx]
                 if arr is not None and arr.size != 0:
@@ -972,7 +980,7 @@ class LiveDataTracker(QWidget):
             else:
                 ax = lbl.gca()
                 ax.clear()
-            lbl.canvas.draw()  # Trigger a repaint of the canvas
+            lbl.canvas.draw_idle()  # Trigger a repaint of the canvas
 
     def update_images(self):
         """
@@ -1030,7 +1038,7 @@ class CBED_viewer(QWidget):
                     self.adf_map = np.zeros(self.parent.data_model.FOV)
             else:
                 
-                if len(self.parent.data_model.ADF_images) > 0:
+                if hasattr(self.parent.data_model, 'ADF_images') and len(self.parent.data_model.ADF_images) > 0:
                     self.adf_map = self.parent.data_model.ADF_images[-1]
                 else:
                     self.adf_map = np.zeros(self.parent.data_model.FOV)
@@ -1138,7 +1146,8 @@ class CBED_viewer(QWidget):
         if self.data_model.make_convenient_dataset and self.data_model.acquired_positions_history[-1][y,x] == 1:
             # cannot use self.data_model.acquired_positions here since convenient_dataset might not be updated yet for newly acquired pixels
             
-            self.cbed_ax1.imshow(np.log10(self.data_model.convenient_dataset[y,x]['data']+0.01))
+            #self.cbed_ax1.imshow(np.log10(self.data_model.convenient_dataset[y,x]['data']+0.01))
+            self.cbed_ax1.imshow(contrast_stretch(self.data_model.convenient_dataset[y,x]['data'], 2, 99), cmap='gray', alpha=0.5)
         self.cbed_ax1.set_title(f'{y},{x}')
 
         self.cbed_ax2.clear()
