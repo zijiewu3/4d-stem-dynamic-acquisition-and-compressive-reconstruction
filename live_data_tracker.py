@@ -19,7 +19,7 @@ from PyQt6.QtWidgets import (
     QCheckBox, QSpinBox,
     QFileDialog, QMenu,
 )
-from PyQt6.QtGui import QImage, QPixmap, QFont
+from PyQt6.QtGui import QImage, QPixmap, QFont, QGuiApplication
 from PyQt6.QtCore import Qt, QObject, pyqtSignal, pyqtSlot, QTimer
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -29,8 +29,14 @@ import numpy as np
 from sparse_acquisition_dev_script_060225 import dynamic_acquisition, load_from_file
 
 def contrast_stretch(series,p1,p2):
-  series_reshape = series.reshape(-1,series.shape[-2],series.shape[-1])
-  transformed = np.array([exposure.rescale_intensity(im, (np.percentile(im,p1), np.percentile(im,p2))) for im in series])
+  if series.ndim == 2:
+    # If the input is a 2D array, reshape it to 3D with a single channel
+    series_reshaped = series.reshape(1, series.shape[0], series.shape[1])
+  else:
+    # If the input is already 3D, we assume it has a shape like (n_images, height, width)
+    series_reshaped = series
+  
+  transformed = np.array([exposure.rescale_intensity(im, (np.percentile(im,p1), np.percentile(im,p2))) for im in series_reshaped])
   return transformed.reshape(series.shape)
 def clear_layout(layout):
     while layout.count():
@@ -128,9 +134,12 @@ class SaveableFigureCanvas(FigureCanvas):
     def _open_context_menu(self, pos: QPoint):
         menu = QMenu(self)
         save_action = menu.addAction("Save Figure As...")
+        copy_action = menu.addAction("Copy Figure to Clipboard")
         action = menu.exec(self.mapToGlobal(pos))
         if action == save_action:
-            self._save_figure()
+            self.save_figure()
+        elif action == copy_action:
+            self.copy_to_clipboard()
 
     def _save_figure(self):
         file_path, _ = QFileDialog.getSaveFileName(
@@ -141,6 +150,27 @@ class SaveableFigureCanvas(FigureCanvas):
         )
         if file_path:
             self.figure.savefig(file_path)
+
+    def copy_to_clipboard(self):
+        self.draw()  # Ensure the canvas is updated
+
+        # Get pixel size from renderer (cast to int)
+        width, height = map(int, self.renderer.get_canvas_width_height())
+
+        # Get RGBA byte buffer
+        rgba_bytes = self.buffer_rgba()
+        rgba_array = np.frombuffer(rgba_bytes, dtype=np.uint8).reshape((height, width, 4))
+
+        # Make a copy to ensure memory is managed correctly
+        rgba_copy = np.copy(rgba_array)
+
+        # Create QImage and copy to clipboard
+        bytes_per_line = 4 * width
+        qimage = QImage(rgba_copy.data, width, height, bytes_per_line, QImage.Format.Format_RGBA8888)
+        pixmap = QPixmap.fromImage(qimage)
+        QGuiApplication.clipboard().setPixmap(pixmap)
+        print("Figure copied to clipboard.")
+
 
 class sparse_sampling_gui(QWidget):
     """
@@ -163,6 +193,7 @@ class sparse_sampling_gui(QWidget):
         self.tabs.addTab(self.vis_tab, "Tracker")
 
         self.latent_dim = 8
+        self.n_clusters = 4
         self.backend_model_name = 'NMF'
 
         self.cbed_tab = CBED_viewer(parent=self)
@@ -305,11 +336,31 @@ class sparse_sampling_gui(QWidget):
         print('starting backend training...')
         self.backend_thread.start()
 
+    def cluster_cbeds(self):
+        if not hasattr(self.data_model, 'embedding'):
+            print("No embedding found. Please train the backend first.")
+            return
+        from sklearn.cluster import KMeans
+        from sklearn.decomposition import PCA
+        #normalize the embedded data 
+        all_acquired_keys = np.array(list(self.data_model.embedding.keys()))
+        embedded = np.array([self.data_model.embedding[tuple(k)] for k in all_acquired_keys])
+        embedded_norm = (embedded - embedded.min(axis=0)) / (embedded.max(axis=0) - embedded.min(axis=0))
+
+        kmeans = KMeans(n_clusters=self.n_clusters, random_state=42)
+        kmeans.fit(embedded_norm)
+        self.data_model.clustering_labels = np.zeros(self.data_model.FOV, dtype=int)
+        for i, key in enumerate(all_acquired_keys):
+            self.data_model.clustering_labels[tuple(key)] = int(kmeans.labels_[i]+1) # +1 to avoid zero cluster label
+        if self.cbed_tab.canvas.plot_cbed_clusters:
+            self.cbed_tab.canvas.redraw()  # Redraw the HAADF map with new clusters
+
 
 
     def iteration_update(self, current_step):
         self.vis_tab.update_images()
         self.vis_tab._display_index(self.vis_tab.slider.value())  # Refresh the displayed images
+
         self.cbed_tab.canvas.redraw()  # Redraw the HAADF map
 
     class train_backend(QObject):
@@ -348,7 +399,9 @@ class sparse_sampling_gui(QWidget):
                 self.training_model = train_autoencoder(all_acquired_cbeds_transformed, self.parent.latent_dim, early_stop_criterion=0.99)
                 embedded = encode_all(all_acquired_cbeds_transformed, self.training_model)
             
-            
+            self.data_model.embedding = {tuple(list(all_acquired_keys[ki])): embedded[ki] for ki in range(len(all_acquired_keys))}
+            # do a quick pca and clustering on the embedded data
+
             #self.embedding = {all_acquired_keys[ki]:embedded[ki] for ki in range(len(all_acquired_keys))}
 
             X = list(np.ndindex(tuple(self.data_model.FOV)))  # positions
@@ -1012,7 +1065,7 @@ class CBED_viewer(QWidget):
             self.parent = parent
             self.ax = self.fig.add_subplot(111)
 
-            
+            self.plot_cbed_clusters = False
             
             self.curr_x = 0
             self.curr_y = 0
@@ -1058,11 +1111,21 @@ class CBED_viewer(QWidget):
             self.ax.clear()
             
             self.im = self.ax.imshow(self.adf_map, cmap='gray')
-            self.ax.imshow(self.acquired_positions_map, cmap='Oranges', alpha=0.25)
+            if not self.plot_cbed_clusters:
+                self.ax.imshow(self.acquired_positions_map, cmap='Oranges', alpha=0.25)
+            elif not hasattr(self.parent.data_model, 'clustering_labels'):
+                self.ax.imshow(self.acquired_positions_map, cmap='Oranges', alpha=0.25)
+            else:
+                self.ax.imshow(self.parent.data_model.clustering_labels, cmap="Set3", alpha=0.75)
+
 
             self.vline = self.ax.axvline(x=self.curr_x, color='red', linestyle='--')
             self.hline = self.ax.axhline(y=self.curr_y, color='red', linestyle='--')
             self.draw_idle()
+
+        def plot_cbed_clusters_checkbox_changed(self, state):
+            self.plot_cbed_clusters = state
+            self.redraw()
 
 
 
@@ -1100,9 +1163,17 @@ class CBED_viewer(QWidget):
         self.canvas.cursor_released_signal.connect(lambda x, y: self._update(x,y))
         self.canvas.ax.set_title('HAADF map')
 
+        self.plot_cbed_clusters_checkbox = QCheckBox('Plot CBED clusters')
+        self.plot_cbed_clusters_checkbox.setChecked(False)
+        self.plot_cbed_clusters_checkbox.stateChanged.connect(lambda state: self.canvas.plot_cbed_clusters_checkbox_changed(state))
+
         
         overall_layout = QHBoxLayout()
-        overall_layout.addWidget(self.canvas)
+        left_panel = QVBoxLayout()
+        overall_layout.addLayout(left_panel)
+        left_panel.setContentsMargins(10, 10, 10, 10)
+        left_panel.addWidget(self.plot_cbed_clusters_checkbox)
+        left_panel.addWidget(self.canvas)
         self.setLayout(overall_layout)
 
         right_panel = QVBoxLayout()
@@ -1112,6 +1183,10 @@ class CBED_viewer(QWidget):
         self.train_backend_button = QPushButton("(Re)Train Inpainting Backend")
         self.train_backend_button.clicked.connect(self.parent.train_backend_wrapper)
         right_panel.addWidget(self.train_backend_button)
+
+        self.cluster_button = QPushButton("Cluster CBEDs")
+        self.cluster_button.clicked.connect(self.parent.cluster_cbeds)
+        right_panel.addWidget(self.cluster_button)
 
         self.backend_widget = CustomComboBox(
             items=['NMF', 'autoencoder'],
@@ -1123,11 +1198,20 @@ class CBED_viewer(QWidget):
         self.latent_dim_widget.setValue(self.parent.latent_dim)
         self.latent_dim_widget.setSingleStep(1)
         self.latent_dim_widget.valueChanged.connect(lambda: self.parent.set_latent_dim(self.latent_dim_widget.value()))
+
+        self.n_clusters_widget = QSpinBox()
+        self.n_clusters_widget.setRange(3, 10)
+        self.n_clusters_widget.setValue(self.parent.n_clusters)
+        self.n_clusters_widget.setSingleStep(1)
+        self.n_clusters_widget.valueChanged.connect(lambda: setattr(self.parent, 'n_clusters', self.n_clusters_widget.value()))
+        
         backend_layout = QHBoxLayout()
         backend_layout.addWidget(QLabel('Backend:'))
         backend_layout.addWidget(self.backend_widget)
         backend_layout.addWidget(QLabel('Latent Dim:'))
         backend_layout.addWidget(self.latent_dim_widget)
+        backend_layout.addWidget(QLabel('N Clusters:'))
+        backend_layout.addWidget(self.n_clusters_widget)
         right_panel.addLayout(backend_layout)
 
         

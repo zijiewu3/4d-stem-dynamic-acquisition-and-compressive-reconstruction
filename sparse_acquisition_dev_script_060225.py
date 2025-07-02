@@ -918,7 +918,7 @@ class dynamic_acquisition:
             sparse.allowed_positions_history.append(np.copy(sparse.allowed_positions))    
 
             if self.experiment_type == 'synth':
-                time.sleep(5) #mimic a slow acquisition process
+                time.sleep(8) #mimic a slow acquisition process
             
             # remove least interesting positions
             labels, forbidden_ind = sparse.cluster_uncertainty(image_result, components=4)
