@@ -28,6 +28,41 @@ from skimage import exposure
 import numpy as np
 from sparse_acquisition_dev_script_060225 import dynamic_acquisition, load_from_file
 
+class RangeSelector(QWidget):
+    def __init__(self, parent):
+        super().__init__()
+
+        self.parent = parent
+
+        self.lower_spin = QSpinBox()
+        self.upper_spin = QSpinBox()
+
+        self.lower_spin.setRange(0,25)
+        self.upper_spin.setRange(75, 100)
+
+        self.lower_spin.setValue(10)
+        self.upper_spin.setValue(90)
+
+        self.lower_spin.valueChanged.connect(self.sync_lower)
+        self.upper_spin.valueChanged.connect(self.sync_upper)
+
+        layout = QHBoxLayout()
+        layout.addWidget(QLabel("Lower bound:"))
+        layout.addWidget(self.lower_spin)
+        layout.addWidget(QLabel("Upper bound:"))
+        layout.addWidget(self.upper_spin)
+        self.setLayout(layout)
+
+    def sync_lower(self, val):
+        # Prevent upper from going below lower
+        if val > self.upper_spin.value():
+            self.upper_spin.setValue(val)
+
+    def sync_upper(self, val):
+        # Prevent lower from going above upper
+        if val < self.lower_spin.value():
+            self.lower_spin.setValue(val)
+
 def contrast_stretch(series,p1,p2):
   if series.ndim == 2:
     # If the input is a 2D array, reshape it to 3D with a single channel
@@ -182,6 +217,9 @@ class sparse_sampling_gui(QWidget):
         self.setWindowTitle("Sparse Sampling GUI")
         self.tabs = QTabWidget()
         self.data_model = sparse_acquisition
+        self.cbed_norm_lower = 2
+        self.cbed_norm_upper = 99
+        
         main_layout = QVBoxLayout()
         main_layout.addWidget(self.tabs)
         self.setLayout(main_layout)
@@ -189,19 +227,37 @@ class sparse_sampling_gui(QWidget):
         self.control_tab = control_panel(parent=self)
         self.tabs.addTab(self.control_tab, "Control")
 
-        self.vis_tab = LiveDataTracker(parent=self)
-        self.tabs.addTab(self.vis_tab, "Tracker")
-
         self.latent_dim = 8
         self.n_clusters = 4
         self.backend_model_name = 'NMF'
 
-        self.cbed_tab = CBED_viewer(parent=self)
-        self.tabs.addTab(self.cbed_tab, "CBED Viewer")
-
         self.training_backend = False
         self.current_backend = None
-        self.data_model.current_backend = self.current_backend
+
+        self.attr_need_sync = ['cbed_norm_lower', 'cbed_norm_upper', 'latent_dim', 'n_clusters', 'current_backend']   
+        for attr in self.attr_need_sync:
+            self.synchronize_attribute(attr)
+
+        self.vis_tab = LiveDataTracker(parent=self)
+        self.tabs.addTab(self.vis_tab, "Tracker")
+
+        self.cbed_tab = CBED_viewer(parent=self)
+        self.tabs.addTab(self.cbed_tab, "CBED Viewer")
+    
+    def synchronize_attribute(self, attr):
+        if not hasattr(self.data_model, attr):
+            setattr(self.data_model, attr, getattr(self, attr))
+        else:
+            setattr(self, attr, getattr(self.data_model, attr))
+
+    def synchronize_all_attributes(self):  
+        """
+        Synchronize all attributes that need to be shared between the GUI and the data model.
+        This method ensures that both the GUI and the data model have consistent values for shared attributes.
+        """
+        for attr in self.attr_need_sync:
+            self.synchronize_attribute(attr)
+
         
     class live_experiment(QObject):
         
@@ -384,7 +440,7 @@ class sparse_sampling_gui(QWidget):
             all_acquired_cbeds = np.array([v['data'] for v in self.data_model.convenient_dataset.values()])
             all_acquired_keys = np.array(list(self.data_model.convenient_dataset.keys()))
             self.tree = cKDTree(all_acquired_keys)
-            all_acquired_cbeds_transformed = contrast_stretch(all_acquired_cbeds, 2, 99)
+            all_acquired_cbeds_transformed = contrast_stretch(all_acquired_cbeds, self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper)
             all_acquired_cbeds_transformed = (all_acquired_cbeds_transformed-all_acquired_cbeds_transformed.min())/(all_acquired_cbeds_transformed.max()-all_acquired_cbeds_transformed.min())
 
 
@@ -537,6 +593,10 @@ class sparse_sampling_gui(QWidget):
             self.vis_tab.update_images()
             self.cbed_tab.canvas.redraw()  # Redraw the HAADF map
             self.control_tab.render_control_grid()  # Refresh the control grid
+
+            for attr in self.attr_need_sync:
+                self.synchronize_attribute(attr)
+            
 
             print(f"Experiment loaded from: {filename_base}")
 
@@ -1214,6 +1274,18 @@ class CBED_viewer(QWidget):
         backend_layout.addWidget(self.n_clusters_widget)
         right_panel.addLayout(backend_layout)
 
+        self.cbed_norm_range_selector = RangeSelector(parent = self.parent)
+        self.cbed_norm_range_selector.lower_spin.setValue(self.data_model.cbed_norm_lower)
+        self.cbed_norm_range_selector.upper_spin.setValue(self.data_model.cbed_norm_upper)
+        self.cbed_norm_range_selector.lower_spin.valueChanged.connect(lambda: setattr(self.data_model, 'cbed_norm_lower', self.cbed_norm_range_selector.lower_spin.value()))
+        self.cbed_norm_range_selector.upper_spin.valueChanged.connect(lambda: setattr(self.data_model, 'cbed_norm_upper', self.cbed_norm_range_selector.upper_spin.value()))
+        self.cbed_norm_range_selector.lower_spin.valueChanged.connect(lambda: self._update(self.canvas.curr_x, self.canvas.curr_y))
+        self.cbed_norm_range_selector.upper_spin.valueChanged.connect(lambda: self._update(self.canvas.curr_x, self.canvas.curr_y))
+
+        right_panel.addWidget(self.cbed_norm_range_selector)
+
+
+
         
         self.cbed_figure = Figure(figsize=(5,10))
         self.cbed_canvas = SaveableFigureCanvas(self.cbed_figure)
@@ -1231,7 +1303,7 @@ class CBED_viewer(QWidget):
             # cannot use self.data_model.acquired_positions here since convenient_dataset might not be updated yet for newly acquired pixels
             
             #self.cbed_ax1.imshow(np.log10(self.data_model.convenient_dataset[y,x]['data']+0.01))
-            self.cbed_ax1.imshow(contrast_stretch(self.data_model.convenient_dataset[y,x]['data'], 2, 99), cmap='gray', alpha=0.5)
+            self.cbed_ax1.imshow(contrast_stretch(self.data_model.convenient_dataset[y,x]['data'], self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper), cmap='gray', alpha=0.8)
         self.cbed_ax1.set_title(f'{y},{x}')
 
         self.cbed_ax2.clear()
