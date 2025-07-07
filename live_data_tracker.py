@@ -63,6 +63,7 @@ class RangeSelector(QWidget):
         if val < self.lower_spin.value():
             self.lower_spin.setValue(val)
 
+
 def contrast_stretch(series,p1,p2):
   if series.ndim == 2:
     # If the input is a 2D array, reshape it to 3D with a single channel
@@ -73,6 +74,7 @@ def contrast_stretch(series,p1,p2):
   
   transformed = np.array([exposure.rescale_intensity(im, (np.percentile(im,p1), np.percentile(im,p2))) for im in series_reshaped])
   return transformed.reshape(series.shape)
+
 def clear_layout(layout):
     while layout.count():
         item = layout.takeAt(0)
@@ -264,14 +266,16 @@ class sparse_sampling_gui(QWidget):
         finished = pyqtSignal()
         iteration_finished = pyqtSignal(int)
         error = pyqtSignal(str)
-        def __init__(self, sparse):
+        def __init__(self, sparse, parent):
             super().__init__()
             self.data_model = sparse
+            self.parent = parent
         
         def run(self):
             print('Starting live experiment...')
             import time
             try:
+                self.parent.control_tab.blanking.setChecked(True)
                 sparse = self.data_model
                 sparse.begin_experiment()
                 
@@ -284,7 +288,8 @@ class sparse_sampling_gui(QWidget):
                     pos_list = sparse.get_pow2_pos() # grab full FOV for present step size
                     print('time to make position list:', (time.time() - st)*1000, 'milliseconds')
                     st = time.time()
-                    sparse.acquire_data(pos_list) # get data for present step size
+                    sparse.acquire_data(pos_list, blanker_voltage = self.parent.control_tab.blanker_voltage) # get data for present step size
+                    self.parent.control_tab.blanking.setChecked(True)
                     print('time to acquire data:', (time.time() - st)*1000, 'milliseconds')
                     st = time.time()
                     sparse.make_VDF(pos_list) # generate virtual images and inpaint them
@@ -330,7 +335,7 @@ class sparse_sampling_gui(QWidget):
                     sparse.current_step = int(sparse.current_step/2)
                     self.iteration_finished.emit(sparse.current_step)
                 if sparse.take_nonsparse:
-                    sparse.take_full_dataset(sparse.FOV[0])
+                    sparse.take_full_dataset(sparse.FOV[0], blanker_voltage = self.parent.control_tab.blanker_voltage)
                 
                 print('experiment finished')
                 self.finished.emit()
@@ -349,7 +354,7 @@ class sparse_sampling_gui(QWidget):
         """
         from PyQt6.QtCore import QThread
         self.acquisition_thread = QThread()
-        self.experiment = self.live_experiment(self.data_model)
+        self.experiment = self.live_experiment(self.data_model, parent=self)
 
         self.experiment.moveToThread(self.acquisition_thread)
         self.acquisition_thread.started.connect(lambda: QTimer.singleShot(0, self.experiment.run))
@@ -622,7 +627,22 @@ class control_panel(QWidget):
         self.training_label = QLabel("Training backend: No")
         self.training_label.setStyleSheet("color: blue; font-weight: bold;")
         self.status_labels_layout.addWidget(self.training_label)
-        
+
+        self.blanking = QPushButton("Blanking: No")
+        self.blanking.setStyleSheet("color: blue; font-weight: bold;")
+        self.blanking.setCheckable(True)
+        self.blanking.setChecked(False)
+        self.blanking.toggled.connect(self.toggle_blanking)
+        self.status_labels_layout.addWidget(self.blanking)
+
+        self.blanker_voltage = 3.0
+        self.blank_voltage_QLineEdit = QLineEdit(str(self.blanker_voltage))
+        self.blank_voltage_QLineEdit.setFixedWidth(50)
+
+        self.blank_voltage_QLineEdit.textChanged.connect(
+            self.update_blank_voltage
+        )
+        self.status_labels_layout.addWidget(self.blank_voltage_QLineEdit)
 
         #self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         
@@ -655,6 +675,41 @@ class control_panel(QWidget):
         debug_button.clicked.connect(self.parent.launch_debug_console)
         layout.addWidget(debug_button)
         self.setLayout(layout)
+    
+    def toggle_blanking(self):
+        """
+        Toggle the blanking state and update the button text accordingly.
+        """
+        if self.parent.data_model.experiment_type == 'synth':
+            print("Blanking is not available for synthetic experiments.")
+            return
+        from FPGA_utils import blank_beam, unblank_beam
+        if self.blanking.isChecked():
+            blank_beam(self.blanker_voltage)
+            self.blanking.setText("Blanking: Yes")
+            self.blanking.setStyleSheet("color: green; font-weight: bold;")
+        else:
+            unblank_beam()
+            self.blanking.setText("Blanking: No")
+            self.blanking.setStyleSheet("color: blue; font-weight: bold;")
+
+    def update_blank_voltage(self, text):
+        """
+        Update the blank voltage based on the text input.
+        This method is called when the blank voltage QLineEdit text changes.
+        """
+        try:
+            self.blanker_voltage = float(text)
+            if self.blanker_voltage < 0:
+                print("Blank voltage cannot be negative. Setting to 3.")
+                self.blanker_voltage = 3.0
+                self.blank_voltage_QLineEdit.setText(str(self.blanker_voltage))
+                return
+            
+            print(f"Blank voltage set to: {self.blanker_voltage} V")
+        except ValueError:
+            print("Invalid blank voltage value. Please enter a valid number.")
+
 
     def switch_label_to_yes(self, label):
         current_string = label.text()

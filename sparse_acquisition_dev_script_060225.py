@@ -244,7 +244,7 @@ class dynamic_acquisition:
             data.append(self.exp_dataset[position_list]['data'])
         return data
 
-    def acquire_data(self, position_list, exposure_time = 5e-5, take_HAADF = False):
+    def acquire_data(self, position_list, blanker_voltage = 3.3, exposure_time = 5e-5, take_HAADF = False):
         '''
         Parameters
         ----------
@@ -261,6 +261,7 @@ class dynamic_acquisition:
                 self.reduce_dataset_size(self.exp_dataset)
 
         elif self.experiment_type == 'experiments':
+            from acquisition_wrapper import acquisition
             fpga_position_list = []
 
             # range of possible voltages (-2.5 to 2.5 V) is related to integer values 
@@ -274,13 +275,13 @@ class dynamic_acquisition:
                         haadf_array.append([ii,jj])
                 haadf_array = np.array(haadf_array)
                 
-                _, AO0s, AO1s, HAADF_image = acquisition(haadf_array, exposure_time = self.haadf_exposure_time, HAADF_only = True)
+                _, AO0s, AO1s, HAADF_image = acquisition(haadf_array, exposure_time = self.haadf_exposure_time, HAADF_only = True, blanker_voltage = blanker_voltage)
 
                 self.HAADF_history.append(HAADF_image)
 
 
-            datasets, AO0s, AO1s, AI0s = acquisition(fpga_position_list, self.cbed_exposure_time, streaming = self.streaming, filewriter = self.filewriter)
-            assert np.sum([len(d) for d in datasets]) == len(position_list), 'number of CBED patterns does not match'
+            datasets, AO0s, AO1s, AI0s = acquisition(fpga_position_list, exposure_time = self.cbed_exposure_time, blanker_voltage = blanker_voltage, streaming = self.streaming, filewriter = self.filewriter)
+            assert np.sum([len(d) for d in datasets]) == len(position_list), f'number of CBED patterns does not match. {np.sum([len(d) for d in datasets])} != {len(position_list)}'
             ii = 0
             if len(position_list) != np.sum([len(ds) for ds in datasets]):
                 KeyError('number of CBED patterns does not match')
@@ -823,7 +824,7 @@ class dynamic_acquisition:
         
         return mask
 
-    def take_full_dataset(self, frequency, streaming=False, filewriter=True):
+    def take_full_dataset(self, frequency, blanker_voltage, streaming=False, filewriter=True):
         longer_array = []    
         from acquisition_wrapper import acquisition
         for i in np.linspace(-2.5, 2.5, frequency):
@@ -831,7 +832,7 @@ class dynamic_acquisition:
                 longer_array.append([i,j])
 
         datasets, AO0s, AO1s, AI0s = acquisition(points = longer_array, exposure_time = self.cbed_exposure_time, 
-                                                 streaming=self.streaming, filewriter=self.filewriter)
+                                                 streaming=self.streaming, filewriter=self.filewriter, blanker_voltage = blanker_voltage)
         self.nonsparse_data = datasets
         return datasets
 

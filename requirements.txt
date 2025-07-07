@@ -1,0 +1,12 @@
+matplotlib
+scikit-learn
+scikit-image
+dask
+pywin32
+h5py
+hdf5plugin
+zmq
+PyQt6
+opencv-python
+requests
+lz4

@@ -32,13 +32,14 @@ def process_binary_messages(received_image):
     arr = np.frombuffer(compressed_data, dtype=data_type).reshape(data_shape[1], data_shape[0])
     return arr
 
-def acquisition(points, exposure_time, HAADF_only = False, filewriter = True, streaming = False):
+def acquisition(points, exposure_time, HAADF_only = False, filewriter = True, streaming = False, blanker_voltage = 3.3):
+    from FPGA_utils import blank_beam, unblank_beam
     #dim = 50
     #exposure_time = 5e-5 # s
     ### FPGA initialization block
     app_name        = "PyScanner01.Application"
-    VI_path         = "C:\\FPGA\\FPGA_PyScanner 092023 01\\FPGA_PyScanner 092023 01\\FPGA_PyScanner.exe\\FPGA PyScanner\\FPGA_PyScanner_01.vi"   # was: 06052023
-    exe_path        = "C:\\FPGA\\FPGA_PyScanner 092023 01\\FPGA_PyScanner 092023 01\\FPGA_PyScanner.exe"  		
+    VI_path         = "C:\\FPGA\\PyScanner_FPGA_6124_01\\PyScanner_FPGA_6124_01.exe\\FPGA PyScanner\\FPGA_PyScanner_01.vi"   # was: 06052023
+    exe_path        = "C:\\FPGA\\PyScanner_FPGA_6124_01\\PyScanner_FPGA_6124_01.exe"		
 
     #FPGAscan        = labview_og.getvireference(VI_path)
     #scan_window = live_library_items(api, '4DSTEM_dynamic', window, dim)
@@ -121,22 +122,35 @@ def acquisition(points, exposure_time, HAADF_only = False, filewriter = True, st
 
 
 
-    ### set up FPGA 
+    ### set up FPGA
+    # 
+    FPGA_framerate_flag = FPGAscan.getcontrolvalue('data_rate')
+    if FPGA_framerate_flag == 0:
+        FPGA_framerate = 1e-6
+    elif FPGA_framerate_flag == 1:
+        FPGA_framerate = 1e-5
+    elif FPGA_framerate_flag == 2:
+        FPGA_framerate = 1e-4
+    else:
+        raise ValueError('Invalid FPGA framerate flag: {}'.format(FPGA_framerate_flag))
+    
+    print('FPGA framerate', FPGA_framerate, 's')
 
     if not HAADF_only:
-        AO0s, AO1s, AO2s = set_VO_custom(points, pixel_time = frame_time, FPGA_framerate = 1e-5, 
-                                     HAADF_only = HAADF_only)
+        AO0s, AO1s, AO2s, AO3s = set_VO_custom(points, pixel_time = frame_time, FPGA_framerate = FPGA_framerate, 
+                                     HAADF_only = HAADF_only, count_time = exposure_time,blanker_voltage = blanker_voltage)
     else:
-        AO0s, AO1s, AO2s = set_VO_custom(points, pixel_time = exposure_time, FPGA_framerate = 1e-5, 
-                                     HAADF_only = HAADF_only)
+        AO0s, AO1s, AO2s, AO3s = set_VO_custom(points, pixel_time = exposure_time, FPGA_framerate = FPGA_framerate, 
+                                     HAADF_only = HAADF_only, count_time = exposure_time, blanker_voltage = blanker_voltage)
         FPGAscan.setcontrolvalue('N_image_pixels', int(np.sqrt(points.shape[0]))) # set the number of pixels in the image to the number of points
-        
+
     
-    print('AO lengths', len(AO0s), len(AO1s), len(AO2s))
+    
+    print('AO lengths', len(AO0s), len(AO1s), len(AO2s), len(AO3s))
     
 
 
-    arm_FPGA(FPGAscan, AO0s, AO1s, AO2s)
+    arm_FPGA(FPGAscan, AO0s, AO1s, AO2s, AO3s)
 
     ### Run the scan
     response = http.arm_detector()
@@ -147,6 +161,9 @@ def acquisition(points, exposure_time, HAADF_only = False, filewriter = True, st
         scanning = FPGAscan.getcontrolvalue('do_scan')
     scanning_toc = time.time()
     print('scanning took', scanning_toc - scanning_tic, 'seconds')
+    
+    # not doing this for now for GUI threading issues
+    #blank_beam(blanker_voltage)
     time.sleep(0.5)
     response = http.disarm_detector()
     time.sleep(3)

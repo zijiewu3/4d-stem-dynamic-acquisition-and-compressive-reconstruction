@@ -36,7 +36,7 @@ app = QApplication(sys.argv)
 
     # Instantiate your real data model here; using DummyDataModel for demonstration
 sparse = dynamic_acquisition() # Don't change this name. You don't save data with this name.
-sparse.experiment_type = 'synth' # 'experiments' to acquire data. 'synth' to load generic 4d-stem datasets.
+sparse.experiment_type = 'experiments' # 'experiments' to acquire data. 'synth' to load generic 4d-stem datasets.
 if sparse.experiment_type == 'synth':
     import pickle
     st = time.time()
@@ -69,6 +69,9 @@ sparse.cbed_exposure_time = 1e-3 # seconds
 sparse.BF_range = [0,15] # In pixels
 sparse.ADF_range = [25, 10000] # In pixels
 sparse.VDF_source = 'exp' # 'exp' or 'conv'
+
+sparse.streaming = True
+sparse.filewriter = False
 
 # adjust dynamic sampling variables
 sparse.initial_step = 4 # must be power of 2
