@@ -43,14 +43,12 @@ class dynamic_acquisition:
     
     def __init__(self):
         'data and metadata'
-        self.nonsparse_data = []
-        
+        self.nonsparse_data = []        
         self.exp_dataset = {}
         self.convenient_dataset = {}
         self.convenient_fft = {}
         self.meta_data = {}
-        self.max_data_shape = [] # size of full 4D-STEM dataset FOVx,FOVy,kx,ky
-        
+        self.max_data_shape = [] # size of full 4D-STEM dataset FOVx,FOVy,kx,ky        
         
         'position history'
         self.acquired_positions = [] # -1 is no data at position, matrix multiplication flags unacquired positions as negative
@@ -68,31 +66,49 @@ class dynamic_acquisition:
         self.inpaint_ADF_images = []
         self.label_map_history = []
                 
-        'adjustable acquisition parameters'
-        self.experiment_type = 'synth'
-        self.haadf_exposure_time = 5e-5 # haadf time is independent of 4d-stem and is a separate scan
-        self.haadf_FOV = [256,256] # pixels in haadf image
-        self.cbed_exposure_time = 5e-5 # dwell time in seconds
+        'dynamic acquisition parameters'
+        self.experiment_type = 'synth'        
+        self.spectral_type = 'cbed' # cbed or eels
         self.initial_step = 16 # must be power of 2
+        self.final_step = 1 # can terminate early
         self.adjust_clustering_results = 1 # default is 1, change to adjust binning sensitivity
-        self.clustering_method = 'k_means' # 'k_means' , 'gmm', 'agglomerative'
+        self.clustering_components = 4 # components to cluster variation/significance
         self.FOV = [128,128] # field of view size in pixels, must be integers and determines maximum sampling rate
         self.plot = False # display data as acquired - slows everything down
+        self.keep_experimental_data = True # may only be false if make_convenient_dataset is true
         self.make_convenient_dataset = False
         self.make_convenient_fft = False
-        self.crop_detector = [0, 512, 0, 512] # top,bottom,left,right
-        self.rescale_detector = [128, 128] # rescaled detector size in pixels (kx,ky)
+        self.clustering_method = 'k_means' # 'k_means' , 'gmm', 'agglomerative'
         self.quant_method = 'cbed_abs_diff'
         self.quant_source = 'exp'
+        self.take_nonsparse = False
+
+        # HAADF parameters
         self.take_HAADF = False
-        self.take_nonsparse = False 
+        self.haadf_exposure_time = 5e-5 # haadf time is independent of 4d-stem and is a separate scan
+        self.haadf_FOV = [256,256] # pixels in haadf image
+
+        # CBED parameters
+        self.cbed_exposure_time = 5e-5 # dwell time in seconds
+        self.crop_detector = [0, 512, 0, 512] # top,bottom,left,right
+        self.rescale_detector = [128, 128] # rescaled detector size in pixels (kx,ky)
+
+        # CBED integration parameters
         self.VDF_masks = []
         self.BF_range = [] # [r1,r2] in pixels
         self.ADF_range = [] # [r1,r2] in pixels
         self.cbed_center = [] # [cx,cy] if known, only used for fast visualizations, otherwise defaults to center of mass
         self.VDF_source = "conv" # use convenient dataset to speed up calculations or "exp" non-resized data
+        
+        # Acquisition parameters
         self.streaming = False # use streaming acquisition or not
         self.filewriter = True
+
+        # EELS parameters
+        self.eels_dispersion = 1 # eV/channel
+        self.eels_offset = 0 # eV of first channel
+        self.eels_bin = True # bin full detector in vertical dimension
+
         '''
         establish acquisition variables (initial sampling rate vs. maximum sampling rate)
         '''
@@ -127,6 +143,14 @@ class dynamic_acquisition:
         self.inpaint_CBED_diff_history.append(np.zeros(self.FOV))
         self.allowed_positions_history.append(np.ones(self.FOV))
         self.label_map_history.append(np.zeros(self.FOV))
+        
+        # Define cbed shape
+        self.exp_cbed_shape = [self.crop_detector[1] - self.crop_detector[0],self.crop_detector[3] - self.crop_detector[2]]
+        self.conv_cbed_shape = self.rescale_detector
+
+        # Define eels shape
+        self.eels_shape = [self.crop_detector[1] - self.crop_detector[0],self.crop_detector[3] - self.crop_detector[2]]
+        self.eels_energy_axis = range(self.eels_shape[0])*self.eels_dispersion + self.eels_offset
 
         # check if flags make sense
         if self.quant_method == 'cepstral_abs_diff':
@@ -137,12 +161,10 @@ class dynamic_acquisition:
             if len(self.crop_detector) == 0 or len(self.rescale_detector) == 0:
                 print('Check detector crop and rescale variables.')
 
-        # Define cbed shape
-        self.exp_cbed_shape = [self.crop_detector[1] - self.crop_detector[0],self.crop_detector[3] - self.crop_detector[2]]
-        self.conv_cbed_shape = self.rescale_detector
+        if self.make_convenient_dataset == False: # cannot delete raw data if not instructed to make reshaped data
+            self.keep_experimental_data = True
 
-
-
+        # Check for obvious errors and fix basic variable mismatch
         if self.quant_source == 'conv':
             self.make_convenient_dataset == True
 
@@ -160,7 +182,7 @@ class dynamic_acquisition:
 
         # cropped and binned data - also makes fft's if necessary
         if self.make_convenient_dataset:
-            self.reduce_dataset_size(self.exp_dataset)            
+            self.reduce_dataset_size(self.exp_dataset)
         
     def convert_array_to_dictionary(self, data, dimoffset = [0,0]):
         # working as intended
@@ -204,7 +226,11 @@ class dynamic_acquisition:
             img = img[crop[0]:crop[1],crop[2]:crop[3]]
             # print('resizing image at position:', i, 'from shape:', img.shape, 'to shape:', shape)
             
-            img = cv2.resize(img,shape, interpolation=cv2.INTER_AREA)
+            if self.exp_cbed_shape != self.conv_cbed_shape:
+                img = cv2.resize(img,shape, interpolation=cv2.INTER_AREA)
+
+            if self.spectral_type == 'eels' and self.eels_bin == True:
+                img = np.sum(img, axis = 1)
 
             self.convenient_dataset[i] = {"data": img,"x": data_dict[i]['x'], "y": data_dict[i]['y']}
 
@@ -297,7 +323,12 @@ class dynamic_acquisition:
                     if self.make_convenient_dataset:
                         img = data
                         img = img[self.crop_detector[0]:self.crop_detector[1],self.crop_detector[2]:self.crop_detector[3]]
-                        img = cv2.resize(img,self.rescale_detector, interpolation=cv2.INTER_AREA)
+                        
+                        if self.exp_cbed_shape != self.conv_cbed_shape:
+                            img = cv2.resize(img,self.rescale_detector, interpolation=cv2.INTER_AREA)
+                        if self.spectral_type == 'eels' and self.eels_bin == True:
+                            img = np.sum(img, axis = 1)
+                        
                         self.convenient_dataset[position_list[ii]] = {"data": img,"x": int(position_list[ii][0]), "y": int(position_list[ii][1])}
 
                         if self.make_convenient_fft:
@@ -306,9 +337,7 @@ class dynamic_acquisition:
                     
                     ii += 1                
         
-        self.get_pos_history.append(position_list)
-
-        
+        self.get_pos_history.append(position_list)        
         
         return
     
@@ -395,7 +424,57 @@ class dynamic_acquisition:
             CBED_diff_list = 0 # do not update, orphaned position
         
         return CBED_diff_list;
-    
+
+    def par_code_feature(self,i,j,r = 1):
+        
+        mode = self.feature_mode # "variation" or "locate"
+        type = self.feature_type # bandgap, conductivity, core loss peak, plasmon
+        feature_vars = {} # dictionary filled with relevant parameters for feature recognition        
+        
+        if mode == "variation":
+
+            ind_list = self.get_kernal_indices(i,j,r) 
+            
+            # list returned as array - this is correct - do not convert yet
+            
+            # not all positions are necessarily filled
+            check_positions = self.acquired_positions[ind_list[:,0],ind_list[:,1]]        
+            ind_list = check_positions * ind_list.T
+            
+            # ensure at least 2d
+            if ind_list.ndim < 2:
+                ind_list = ind_list.atleast_2d(ind_list)
+            
+            # remove negative indices - not sure if this happens
+            ind_list[0,:] >= 0
+            ind = (ind_list[0,:] >= 0) * (ind_list[1,:] >=0)
+            ind_list = ind_list[:,ind].astype(int)
+                
+            if ind_list.any(): # check for orphaned positions
+                # grab specific function to load (multiple in future?)
+                if self.quant_method == 'cbed_abs_diff':
+                    CBED_diff_list = self.cbed_abs_diff(ind_list,i,j)
+                elif self.quant_method == 'cbed_log_diff':
+                    CBED_diff_list = self.cbed_abs_diff(ind_list,i,j)
+                elif self.quant_method == 'cepstral_abs_diff':
+                    CBED_diff_list = self.cepstral_abs_diff(ind_list,i,j)
+                elif self.quant_method == 'predict_inter_diff':
+                    CBED_diff_list = self.predict_inter_diff(ind_list,i,j)
+                elif self.quant_method == 'predict_gpr_diff':
+                    CBED_diff_list = self.predict_gpr_diff(ind_list,i,j)
+            else:
+                CBED_diff_list = 0 # do not update, orphaned position
+        
+            return CBED_diff_list;
+        elif mode == "locate":
+            feature_sig = 0
+            ' add methods for feature recognition '
+
+            return feature_sig
+        
+        else:
+            raise ValueError('No correct method selected. Use "variation" or "locate". ')
+                
     def cbed_abs_diff(self,ind_list,i,j):
         _, ind_len = ind_list.shape
         CBED_diff_list = np.zeros(ind_len)
@@ -548,17 +627,17 @@ class dynamic_acquisition:
         # print('test time:', (time.time() - st)*1000, 'milliseconds')
         # add weights in future
         
-        return rr_ind;
+        return rr_ind
     
     def norm(self,arr):
         normarr = (arr - np.amin(arr))/(np.amax(arr) - np.amin(arr))
-        return normarr;
+        return normarr
 
     # compare patterns via normalized difference 
     def CBED_diff(self,cbed1,cbed2):
         diff = self.norm(cbed1) - self.norm(cbed2)
         err = np.mean(np.abs(diff))
-        return err;
+        return err
     
     def gpr_inpaint(self, image, mask):
         # mask is a boolean array (originally false = present)
@@ -880,7 +959,7 @@ class dynamic_acquisition:
 #%%
     def run_experiment(self):
         sparse.current_step = sparse.initial_step
-        while sparse.current_step >= 1:
+        while sparse.current_step >= sparse.final_step:
             print('step size is ' + str(sparse.current_step))
             
             st = time.time()
@@ -891,8 +970,10 @@ class dynamic_acquisition:
             sparse.acquire_data(pos_list) # get data for present step size
             print('time to acquire data:', (time.time() - st)*1000, 'milliseconds')
             st = time.time()
-            sparse.make_VDF(pos_list) # generate virtual images and inpaint them
-            print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
+
+            if sparse.spectral_type == 'cbed':
+                sparse.make_VDF(pos_list) # generate virtual images and inpaint them
+                print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
 
             if sparse.take_HAADF:
                 fig = plt.figure()
@@ -921,84 +1002,14 @@ class dynamic_acquisition:
                 time.sleep(8) #mimic a slow acquisition process
             
             # remove least interesting positions
-            labels, forbidden_ind = sparse.cluster_uncertainty(image_result, components=4)
+            labels, forbidden_ind = sparse.cluster_uncertainty(image_result, components= sparse.clustering_components)
             sparse.allowed_positions[forbidden_ind] = 0 
             
             # forbidden indices are frozen in quant over future rounds but allowed will be updated if existing
 
-            # update UI
-            # ui_4dstem.update_images()
-
             # move to next step level
             sparse.current_step = int(sparse.current_step/2)
-#%%
-def load_from_file(filename):
-        # Filename is a root name with branching additional files that may exist alongside of it. 
-        # This is intentional to let data be shared easily in many .h5 files.
 
-        def file_exists(file_path):
-            return os.path.exists(file_path)
-        
-        def load_data_from_h5(filename):
-            # returns complete dictionary in lazy fashion
-            loaded_dict = {}
-            with h5py.File(filename, 'r') as h5f:
-                for key in h5f.keys():
-                    x, y = map(int, key.split('_'))  # Convert the key back to a tuple
-                    loaded_dict[(x, y)] = {
-                        "data": h5f[f"{key}/data"][()],  # Load the actual numpy array
-                        "x": h5f[f"{key}/x"][()],
-                        "y": h5f[f"{key}/y"][()],
-                    }
-            return loaded_dict
-        
-        flags = {} # show if file exists
-        dictionary_objects = {} # saved as dictionaries, not arrays - in event class does not exist
-
-        # Load Class Structure
-        if file_exists(filename + ".pkl"):
-            print("File found. Loading class structure and available 4D-STEM data.")
-            # class exists
-            flags["Class"] = {"Exists": True}
-            # load class
-            with open(filename + ".pkl", 'rb') as file:
-                dictionary_objects['object'] = pickle.load(file)
-        else:
-            print("File not found. Class structure cannot be loaded. Defaulting to attempting to locate 4D-STEM datasets.")
-            flags["Class"] = {"Exists": False}
-        
-        print('step done')
-
-        # Load Nonsparse Data
-        if file_exists(filename + "_nonsparse.h5"):
-            flags["nonsparse"] = {"Exists": True}
-            print("Nonsparse dataset found. File will be loaded into dictionary.")
-            dictionary_objects["nonsparse"] = load_data_from_h5(filename + "_nonsparse.h5")
-        else:
-            print("Nonsparse data not found.")
-            flags["nonsparse"] = {"Exists": False}
-
-        # Load Sparse Data
-        if file_exists(filename + "_sparse.h5"):
-            flags["sparse"] = {"Exists": True}
-            print("Sparse dataset found. File will be loaded into dictionary.")
-            dictionary_objects["sparse"] = load_data_from_h5(filename + "_sparse.h5")
-        else:
-            print("Sparse data not found.")
-            flags["sparse"] = {"Exists": False}
-
-        # Load Sparse Convenient Data
-        if file_exists(filename + "_sparse_convenient.h5"):
-            flags["sparse_convenient"] = {"Exists": True}
-            print("Sparse convenient dataset found. File will be loaded into dictionary.")
-            dictionary_objects["sparse_convenient"] = load_data_from_h5(filename + "_sparse_convenient.h5")
-        else:
-            print("Sparse convenient data not found.")
-            flags["sparse_convenient"] = {"Exists": False}
-
-        print(flags)
-
-        return [flags, dictionary_objects]
 #%%
 if __name__ == "__main__":
     #%% Prepare Acquisition Variables
@@ -1047,24 +1058,10 @@ if __name__ == "__main__":
 
     # Prepare experiment environment
     sparse.begin_experiment()
-    #%%
-    # Get UI ready
-    # app = QApplication(sys.argv)
-    # ui_4dstem = LiveDataTracker(
-    #     data_model=sparse, # class holding image data
-    #     image_size_inches=2.0, # sets size of images on screen
-    #     image_configs=sparse.image_gui_custom_configs # changes labels and colormaps
-    #     )
-    # ui_4dstem.show()
-    # # Close UI window
-    # sys.exit(app.exec())
-
-    # if sparse.take_HAADF:
-    #     print('UI not yet implemented')
 
     #%% full loop
     sparse.current_step = sparse.initial_step
-    while sparse.current_step >= 1:
+    while sparse.current_step >= sparse.final_step:
         print('step size is ' + str(sparse.current_step))
         
         st = time.time()
@@ -1075,8 +1072,10 @@ if __name__ == "__main__":
         sparse.acquire_data(pos_list) # get data for present step size
         print('time to acquire data:', (time.time() - st)*1000, 'milliseconds')
         st = time.time()
-        sparse.make_VDF(pos_list) # generate virtual images and inpaint them
-        print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
+
+        if sparse.spectral_type == 'cbed':
+            sparse.make_VDF(pos_list) # generate virtual images and inpaint them
+            print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
 
         if sparse.take_HAADF:
             fig = plt.figure()
@@ -1102,13 +1101,10 @@ if __name__ == "__main__":
         sparse.allowed_positions_history.append(np.copy(sparse.allowed_positions))    
         
         # remove least interesting positions
-        labels, forbidden_ind = sparse.cluster_uncertainty(image_result, components=4)
+        labels, forbidden_ind = sparse.cluster_uncertainty(image_result, components=sparse.clustering_components)
         sparse.allowed_positions[forbidden_ind] = 0 
         
         # forbidden indices are frozen in quant over future rounds but allowed will be updated if existing
-
-        # update UI
-        # ui_4dstem.update_images()
 
         # move to next step level
         sparse.current_step = int(sparse.current_step/2)
@@ -1129,17 +1125,5 @@ if __name__ == "__main__":
     #%% save data as .h5 and .pkl files
     savename = 'nasicon_crop_crop_test'
     sparse.save_to_file(savename)
-
-
-    #%%
-    
-            
-    #%% load data from saved files
-    savename = 'nasicon_crop_crop_test'
-    abs_path = os.path.abspath(__file__)
-    local_path = os.path.dirname(abs_path)
-    filepath = local_path + "\\" + savename
-
-    [flags, dictionary_objects] = load_from_file(filepath)
 
     # %%
