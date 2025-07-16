@@ -81,7 +81,7 @@ class dynamic_acquisition:
         self.make_convenient_fft = False
         self.clustering_method = 'k_means' # 'k_means' , 'gmm', 'agglomerative'
         self.quant_method = 'cbed_abs_diff'
-        self.feature_mode == 'variation' # 'variation' or 'locate'
+        self.feature_mode = 'variation' # 'variation' or 'locate'
         self.quant_source = 'exp'
         self.take_nonsparse = False
 
@@ -154,7 +154,7 @@ class dynamic_acquisition:
 
         # Define eels shape
         self.eels_shape = [self.crop_detector[1] - self.crop_detector[0],self.crop_detector[3] - self.crop_detector[2]]
-        self.eels_energy_axis = np.arange(self.eels_shape[0])*self.eels_dispersion + self.eels_offset
+        self.eels_energy_axis = np.arange(self.eels_shape[1])*self.eels_dispersion + self.eels_offset
         
         # Find and save indice range of feature location
         eels_feature_range_inds = [np.argmin(np.abs(self.eels_energy_axis - self.eels_feature_range[0])),np.argmin(np.abs(self.eels_energy_axis - self.eels_feature_range[1]))]
@@ -380,14 +380,14 @@ class dynamic_acquisition:
         # st = time.time()
     
         dask_list = []
-        if self.feature_mode == 'variation': 
+        if self.quant_method in ['cbed_abs_diff', 'cbed_log_diff', 'cepstral_abs_diff', 'predict_inter_diff', 'predict_gpr_diff']:
             for i in range(0,len(update_inds[0])):
                 # Dask is generating a list of tasks to perform
                 # print(i)
                 task = dask.delayed(self.par_code_diff)(update_inds[0][i],update_inds[1][i],r)
                 # Append the tasks to the to-do list
                 dask_list.append(task)
-        elif self.feature_mode == 'locate':
+        elif self.quant_method in ['eels_gaussian_fit', 'eels_cross_correlate', 'eels_background_slope']:
             for i in range(0,len(update_inds[0])):
                 # Dask is generating a list of tasks to perform
                 # print(i)
@@ -439,7 +439,7 @@ class dynamic_acquisition:
         else:
             CBED_diff_list = 0 # do not update, orphaned position
         
-        return CBED_diff_list;
+        return CBED_diff_list
 
     def par_code_feature(self,i,j):
         # only set up for eels right now

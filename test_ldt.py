@@ -70,8 +70,8 @@ sparse.BF_range = [0,15] # In pixels
 sparse.ADF_range = [25, 10000] # In pixels
 sparse.VDF_source = 'exp' # 'exp' or 'conv'
 
-sparse.streaming = True
-sparse.filewriter = False
+sparse.streaming = False
+sparse.filewriter = True
 
 # adjust dynamic sampling variables
 sparse.initial_step = 4 # must be power of 2
