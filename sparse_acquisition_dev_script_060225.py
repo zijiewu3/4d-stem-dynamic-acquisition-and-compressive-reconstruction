@@ -28,6 +28,7 @@ from sklearn.cluster import KMeans, AgglomerativeClustering
 from sklearn.mixture import GaussianMixture
 import cv2
 from skimage.restoration import inpaint
+from scipy.optimize import curve_fit, leastsq
 
 # Import classes from local files
 
@@ -80,6 +81,7 @@ class dynamic_acquisition:
         self.make_convenient_fft = False
         self.clustering_method = 'k_means' # 'k_means' , 'gmm', 'agglomerative'
         self.quant_method = 'cbed_abs_diff'
+        self.feature_mode == 'variation' # 'variation' or 'locate'
         self.quant_source = 'exp'
         self.take_nonsparse = False
 
@@ -108,6 +110,8 @@ class dynamic_acquisition:
         self.eels_dispersion = 1 # eV/channel
         self.eels_offset = 0 # eV of first channel
         self.eels_bin = True # bin full detector in vertical dimension
+        self.param_1d_gaussian = [50, 4, 1, 3, 'linear'] # initial estimate of amplitude, center, sigma, background_length, and string for background model (linear or power_law) - doesn't really matter if initial estimate is wrong
+        self.eels_feature_range = [1, 5] # first and last values to search for feature within given in eV - don't select values outside of what's gathered
 
         '''
         establish acquisition variables (initial sampling rate vs. maximum sampling rate)
@@ -150,7 +154,11 @@ class dynamic_acquisition:
 
         # Define eels shape
         self.eels_shape = [self.crop_detector[1] - self.crop_detector[0],self.crop_detector[3] - self.crop_detector[2]]
-        self.eels_energy_axis = range(self.eels_shape[0])*self.eels_dispersion + self.eels_offset
+        self.eels_energy_axis = np.arange(self.eels_shape[0])*self.eels_dispersion + self.eels_offset
+        
+        # Find and save indice range of feature location
+        eels_feature_range_inds = [np.argmin(np.abs(self.eels_energy_axis - self.eels_feature_range[0])),np.argmin(np.abs(self.eels_energy_axis - self.eels_feature_range[1]))]
+        self.eels_feature_inds = np.arange(eels_feature_range_inds[0],eels_feature_range_inds[1])        
 
         # check if flags make sense
         if self.quant_method == 'cepstral_abs_diff':
@@ -359,7 +367,7 @@ class dynamic_acquisition:
             
         return pos_list
  
-    def quant_acquired_data(self, r, dimoffset = [0,0], set_FOV = []):
+    def quant_acquired_data(self, r=1, dimoffset = [0,0], set_FOV = []):
         'update later to work with limited FOV for subscans'
         'presently only intended for quanting full FOV'
         # take measurements only at acquired positions that are not also forbidden positions
@@ -371,13 +379,20 @@ class dynamic_acquisition:
         # st = time.time()
     
         dask_list = []
-        for i in range(0,len(update_inds[0])):
-            # Dask is generating a list of tasks to perform
-            # print(i)
-            task = dask.delayed(self.par_code_diff)(update_inds[0][i],update_inds[1][i],r)
-            # Append the tasks to the to-do list
-            dask_list.append(task)
-                
+        if self.feature_mode == 'variation': 
+            for i in range(0,len(update_inds[0])):
+                # Dask is generating a list of tasks to perform
+                # print(i)
+                task = dask.delayed(self.par_code_diff)(update_inds[0][i],update_inds[1][i],r)
+                # Append the tasks to the to-do list
+                dask_list.append(task)
+        elif self.feature_mode == 'locate':
+            for i in range(0,len(update_inds[0])):
+                # Dask is generating a list of tasks to perform
+                # print(i)
+                task = dask.delayed(self.par_code_feature)(update_inds[0][i],update_inds[1][i])
+                # Append the tasks to the to-do list
+                dask_list.append(task)
         # Tell dask to run the planned tasks
         results = np.array(dask.compute(*dask_list))
         # print('parallel time:', time.time() - st, 'seconds')      
@@ -425,55 +440,34 @@ class dynamic_acquisition:
         
         return CBED_diff_list;
 
-    def par_code_feature(self,i,j,r = 1):
-        
-        mode = self.feature_mode # "variation" or "locate"
-        type = self.feature_type # bandgap, conductivity, core loss peak, plasmon
-        feature_vars = {} # dictionary filled with relevant parameters for feature recognition        
-        
-        if mode == "variation":
+    def par_code_feature(self,i,j):
+        # only set up for eels right now
+        # select relevant data
+        if self.quant_source == 'exp':
+            spectra = self.exp_dataset[(i,j)]['data']
 
-            ind_list = self.get_kernal_indices(i,j,r) 
-            
-            # list returned as array - this is correct - do not convert yet
-            
-            # not all positions are necessarily filled
-            check_positions = self.acquired_positions[ind_list[:,0],ind_list[:,1]]        
-            ind_list = check_positions * ind_list.T
-            
-            # ensure at least 2d
-            if ind_list.ndim < 2:
-                ind_list = ind_list.atleast_2d(ind_list)
-            
-            # remove negative indices - not sure if this happens
-            ind_list[0,:] >= 0
-            ind = (ind_list[0,:] >= 0) * (ind_list[1,:] >=0)
-            ind_list = ind_list[:,ind].astype(int)
-                
-            if ind_list.any(): # check for orphaned positions
-                # grab specific function to load (multiple in future?)
-                if self.quant_method == 'cbed_abs_diff':
-                    CBED_diff_list = self.cbed_abs_diff(ind_list,i,j)
-                elif self.quant_method == 'cbed_log_diff':
-                    CBED_diff_list = self.cbed_abs_diff(ind_list,i,j)
-                elif self.quant_method == 'cepstral_abs_diff':
-                    CBED_diff_list = self.cepstral_abs_diff(ind_list,i,j)
-                elif self.quant_method == 'predict_inter_diff':
-                    CBED_diff_list = self.predict_inter_diff(ind_list,i,j)
-                elif self.quant_method == 'predict_gpr_diff':
-                    CBED_diff_list = self.predict_gpr_diff(ind_list,i,j)
-            else:
-                CBED_diff_list = 0 # do not update, orphaned position
-        
-            return CBED_diff_list;
-        elif mode == "locate":
-            feature_sig = 0
-            ' add methods for feature recognition '
+            if spectra.ndim == 2:
+                spectra = np.sum(spectra, axis = 1) # axis = 1 should be vertical of detector along perpendicular to dispersion direction
 
-            return feature_sig
-        
+        elif self.quant_source == 'conv':
+            spectra = self.convenient_dataset[(i,j)]['data']
+
+            if not self.eels_bin:
+                spectra = np.sum(spectra, axis = 1) # axis = 1 should be vertical of detector along perpendicular to dispersion direction
+
+        spectra_slice = spectra[self.eels_feature_inds]
+
+        # EELS quant methods always bin data along Y axis before quant regardless of choice to bin experimental data or not
+        if self.quant_method == 'eels_gaussian_fit':
+            CBED_diff_list = self.eels_gaussian_fit(spectra_slice, self.param_1d_gaussian) 
+        # elif self.quant_method == 'eels_cross_correlate':
+        #     CBED_diff_list = self.eels_cross_correlate(spectra_slice,mask)
+        elif self.quant_method == 'eels_background_slope':
+            CBED_diff_list = self.eels_background_slope(spectra_slice)
         else:
-            raise ValueError('No correct method selected. Use "variation" or "locate". ')
+            CBED_diff_list = 0 # do not update, orphaned position
+    
+        return CBED_diff_list # lowest match locations get lowest feature score and get removed from consideration
                 
     def cbed_abs_diff(self,ind_list,i,j):
         _, ind_len = ind_list.shape
@@ -568,7 +562,74 @@ class dynamic_acquisition:
 
         pred_gpr_diff = np.mean(np.abs(acq_cbed-pred_cbed))
         
-        return pred_gpr_diff        
+        return pred_gpr_diff
+
+    def eels_gaussian_fit( slice, param_1d_gaussian):
+        # assumes 1d input data
+        amplitude, center, sigma, background_length, model = param_1d_gaussian # keeping variables straightforward
+        slice_inds = np.arange(len(slice))
+
+        # remove background
+        if model == 'linear':
+            # linear background, checks front and back of slice for background
+            y = np.concatenate((slice[:background_length],slice[-background_length:]))
+            x = np.concatenate((slice_inds[0:background_length],slice_inds[-background_length:]))
+            m,b = np.polyfit(x, y, 1)
+
+            slice_background = m*slice_inds + b
+            slice_adj = slice - slice_background
+
+        elif model == 'power_law':
+            # power law background, considers only front of slice
+
+            def power_law(x, a, b):
+                return a * (x ** b)
+
+            y = np.array(slice[0:background_length])
+            x = np.array(slice_inds[0:background_length])
+            
+            popt, pcov = curve_fit(power_law, x, y)
+            a, b = popt
+
+            slice_background = power_law(slice_inds, a, b)
+            slice_adj = slice - slice_background
+
+        var = amplitude, center, sigma
+
+        def Gaussian1D(amplitude, center,sigma):
+            """ Returns a 1D Gaussian function with input parameters. """
+            def Gauss1D(x) :
+                return amplitude*np.exp(-(((x-center)/sigma)**2)/2)
+            
+            return Gauss1D
+
+        def FitGauss1D(slice,var):
+
+            def errfun(var):
+                return np.ravel(Gaussian1D(*var)(*np.indices(slice.shape)) - slice)
+
+            p, success = leastsq(errfun, var)
+
+            return p,success
+        
+        p, success = FitGauss1D(slice_adj, var)
+
+        return p[0] # corresponds to amplitude of 1d gaussian
+
+    def eels_background_slope(self, slice):
+        slice_inds = np.arange(len(slice))
+        # find background slope
+        m,b = np.polyfit(slice_inds, slice, 1)
+        return m
+    
+    def eels_cross_correlate(self, slice, mask):
+        # mask must be generated outside of function
+        # not intended for immediate use
+        # function just takes the sum of the cross-correlated mask and slice - effectively showing where the mask is best descriptive of slice
+        x = np.arange(len(slice))
+        y = slice
+        val = np.sum(np.correlate(x - np.mean(x), y - np.mean(y), mode='full'))
+        return val
     
     def get_kernal_indices(self,i,j,r, shape = 'circle', set_FOV = []):
         # i, j - center of kernal

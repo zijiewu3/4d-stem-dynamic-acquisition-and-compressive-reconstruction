@@ -158,3 +158,85 @@ def gpr_inpaint(self, image, mask):
 
     # plt.show()
     return image_filled
+#%%
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.optimize import curve_fit, leastsq
+
+def eels_gaussian_fit(self, slice, param_1d_gaussian):
+    # assumes 1d input data
+    amplitude, center, sigma, background_length, model = param_1d_gaussian # keeping variables straightforward
+    slice_inds = np.arange(len(slice))
+
+    # remove background
+    if model == 'linear':
+        # linear background, checks front and back of slice for background
+        y = np.concatenate((slice[:background_length],slice[-background_length:]))
+        x = np.concatenate((slice_inds[0:background_length],slice_inds[-background_length:]))
+        m,b = np.polyfit(x, y, 1)
+
+        slice_background = m*slice_inds + b
+        slice_adj = slice - slice_background
+
+    elif model == 'power_law':
+        # power law background, considers only front of slice
+
+        def power_law(x, a, b):
+            return a * (x ** b)
+
+        y = np.array(slice[0:background_length])
+        x = np.array(slice_inds[0:background_length])
+        
+        popt, pcov = curve_fit(power_law, x, y)
+        a, b = popt
+
+        slice_background = power_law(slice_inds, a, b)
+        slice_adj = slice - slice_background
+
+    var = amplitude, center, sigma
+
+    def Gaussian1D(amplitude, center,sigma):
+        """ Returns a 1D Gaussian function with input parameters. """
+        def Gauss1D(x) :
+            return amplitude*np.exp(-(((x-center)/sigma)**2)/2)
+        
+        return Gauss1D
+
+    def FitGauss1D(slice,var):
+
+        def errfun(var):
+            return np.ravel(Gaussian1D(*var)(*np.indices(slice.shape)) - slice)
+
+        p, success = leastsq(errfun, var)
+
+        return p,success
+    
+    p, success = FitGauss1D(slice_adj, var)
+
+    return p[0] # corresponds to amplitude of 1d gaussian
+
+def eels_background_slope(self, slice):
+    slice_inds = np.arange(len(slice))
+    # find background slope
+    m,b = np.polyfit(slice_inds, slice, 1)
+    return m
+
+def eels_cross_correlate(self, slice, mask):
+    # mask must be generated outside of function
+    # not intended for immediate use
+    # function just takes the sum of the cross-correlated mask and slice - effectively showing where the mask is best descriptive of slice
+    x = np.arange(len(slice))
+    y = slice
+    val = np.sum(np.correlate(x - np.mean(x), y - np.mean(y), mode='full'))
+    return val
+
+# test code
+import time
+st = time.time()
+        
+slice = [32,23,35,46,34,67,78,180,98,57,37,24,34,30,20]
+param_1d_gaussian = [50, 4, 1, 3, 'linear'] # amplitude, center, sigma, background_length, model
+val = eels_gaussian_fit(slice,param_1d_gaussian)
+
+
+print('time to quant:', (time.time() - st)*1000, 'milliseconds')
