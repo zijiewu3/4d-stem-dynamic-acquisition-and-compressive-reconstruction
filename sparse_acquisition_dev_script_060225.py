@@ -336,7 +336,8 @@ class dynamic_acquisition:
                         if self.exp_cbed_shape != self.conv_cbed_shape:
                             img = cv2.resize(img,self.rescale_detector, interpolation=cv2.INTER_AREA)
                         if self.spectral_type == 'eels' and self.eels_bin == True:
-                            img = np.sum(img, axis = 1)
+                            img = np.sum(img, axis = 0)
+                            img = img.atleast_2d(img)
                         
                         self.convenient_dataset[position_list[ii]] = {"data": img,"x": int(position_list[ii][0]), "y": int(position_list[ii][1])}
 
@@ -443,18 +444,18 @@ class dynamic_acquisition:
 
     def par_code_feature(self,i,j):
         # only set up for eels right now
+        # spectra is always saved as 2d
         # select relevant data
         if self.quant_source == 'exp':
             spectra = self.exp_dataset[(i,j)]['data']
 
-            if spectra.ndim == 2:
-                spectra = np.sum(spectra, axis = 1) # axis = 1 should be vertical of detector along perpendicular to dispersion direction
+            spectra = np.sum(spectra, axis = 0) # axis = 0 should be vertical of detector along perpendicular to dispersion direction
 
         elif self.quant_source == 'conv':
             spectra = self.convenient_dataset[(i,j)]['data']
 
             if not self.eels_bin:
-                spectra = np.sum(spectra, axis = 1) # axis = 1 should be vertical of detector along perpendicular to dispersion direction
+                spectra = np.sum(spectra, axis = 0) # axis = 0 should be vertical of detector along perpendicular to dispersion direction
 
         spectra_slice = spectra[self.eels_feature_inds]
 
@@ -863,6 +864,79 @@ class dynamic_acquisition:
         # returns the shifted modulus of the fft
         return np.abs(np.fft.fftshift(np.fft.fft2(cbed)))
     
+    def make_eels_VDF(self, pos_list):
+        # conv or exp data source        
+        # make masks if they don't exist
+        self.checkVDFEELSmasks()
+
+        # make base images
+        if not self.BF_images:
+            BF = np.zeros((self.FOV[0],self.FOV[1]))
+            ADF = np.copy(BF)
+        else:
+            BF = np.copy(self.BF_images[-1]) # get last version
+            ADF = np.copy(self.ADF_images[-1]) # get last version
+
+        # sum data
+        for pos in pos_list:
+            if self.VDF_source == "conv":
+                cbed = self.convenient_dataset[pos]['data']
+            elif self.VDF_source == "exp":
+                cbed = self.exp_dataset[pos]['data']
+
+            
+            
+            # Should always be 2d
+
+            # if cbed.ndim < 2:
+            #     cbed = cbed.atleast_2d(cbed)
+                        
+            # Update VDF images
+            BF[pos[0],pos[1]] = np.sum(cbed[self.VDF_masks[0].astype(bool)])
+            ADF[pos[0],pos[1]] = np.sum(cbed[self.VDF_masks[1].astype(bool)])
+        
+        self.BF_images.append(BF)
+        self.ADF_images.append(ADF)
+
+        # Inpaint images
+        self.inpaint_BF_images.append(self.image_inpainting(BF,BF == 0))
+        self.inpaint_ADF_images.append(self.image_inpainting(ADF,ADF == 0))
+        
+        return
+    
+    def checkVDFEELSmasks(self):
+        # create virtual detector masks if they don't exist
+        if not self.VDF_masks:
+            print("No masks found in desired range")
+
+            # Make BF mask
+            self.VDF_masks.append(self.genVDFEELSMask(self.BF_range[0],self.BF_range[1]))
+            print(f'First mask generated between {self.BF_range[0]} and {self.BF_range[1]} eV.')
+            # Make ADF mask
+            self.VDF_masks.append(self.genVDFEELSMask(self.ADF_range[0],self.ADF_range[1]))   
+            print(f'Second mask generated between {self.ADF_range[0]} and {self.ADF_range[1]} eV.')
+
+        return self.VDF_masks
+    
+    def genVDFEELSMask(self, ev1 = 0 , ev2 = 1):
+        # make rectangular annulus masks for basic virtual detectors
+    
+        if self.VDF_source == "conv":
+            cbed = self.convenient_dataset
+                
+        elif self.VDF_source == "exp":
+            cbed = self.exp_dataset
+        a_key = cbed[list(cbed.keys())[0]]
+        a_cbed = cbed[a_key]['data']
+
+        mask = np.zeros(a_cbed.shape)
+
+        eels_mask_range_inds = [np.argmin(np.abs(self.eels_energy_axis - ev1)),np.argmin(np.abs(self.eels_energy_axis - ev2))]  
+        
+        mask[:,eels_mask_range_inds[0]:eels_mask_range_inds[1]] = 1
+                
+        return mask
+    
     def make_VDF(self, pos_list):
         # conv or exp data source
         if not self.BF_range and self.ADF_range:
@@ -1087,58 +1161,58 @@ def load_from_file(filename):
 
     return [flags, dictionary_objects]
 #%%
-    def run_experiment(self):
-        sparse.current_step = sparse.initial_step
-        while sparse.current_step >= sparse.final_step:
-            print('step size is ' + str(sparse.current_step))
-            
-            st = time.time()
-            # get new data    
-            pos_list = sparse.get_pow2_pos() # grab full FOV for present step size
-            print('time to make position list:', (time.time() - st)*1000, 'milliseconds')
-            st = time.time()
-            sparse.acquire_data(pos_list) # get data for present step size
-            print('time to acquire data:', (time.time() - st)*1000, 'milliseconds')
-            st = time.time()
+def run_experiment(self):
+    sparse.current_step = sparse.initial_step
+    while sparse.current_step >= sparse.final_step:
+        print('step size is ' + str(sparse.current_step))
+        
+        st = time.time()
+        # get new data    
+        pos_list = sparse.get_pow2_pos() # grab full FOV for present step size
+        print('time to make position list:', (time.time() - st)*1000, 'milliseconds')
+        st = time.time()
+        sparse.acquire_data(pos_list) # get data for present step size
+        print('time to acquire data:', (time.time() - st)*1000, 'milliseconds')
+        st = time.time()
 
-            if sparse.spectral_type == 'cbed':
-                sparse.make_VDF(pos_list) # generate virtual images and inpaint them
-                print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
+        if sparse.spectral_type == 'cbed':
+            sparse.make_VDF(pos_list) # generate virtual images and inpaint them
+            print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
 
-            if sparse.take_HAADF:
-                fig = plt.figure()
-                plt.imshow(sparse.HAADF_history[-1])
-                ax = fig.gca()
-                ax.set_title('HAADF')
-                
-            # CBED mean(diff) map - updates sparse.last_CBED_diff_map - helps for multiple iterations
-            st = time.time()
-            sparse.quant_acquired_data(sparse.current_step)
-            print('time to quant data:', (time.time() - st)*1000, 'milliseconds')
+        if sparse.take_HAADF:
+            fig = plt.figure()
+            plt.imshow(sparse.HAADF_history[-1])
+            ax = fig.gca()
+            ax.set_title('HAADF')
             
-            # inpaint unacquired positions
-            st = time.time()
-            absent_positions = sparse.acquired_positions == -1    
-            image_result = sparse.image_inpainting(sparse.last_CBED_diff_map, absent_positions)
-            print('inpaint time:', time.time() - st, 'seconds')
-            
-            # record progress
-            sparse.CBED_diff_history.append(np.copy(sparse.last_CBED_diff_map))
-            sparse.inpaint_CBED_diff_history.append(np.copy(image_result))
-            sparse.acquired_positions_history.append(np.copy(sparse.acquired_positions))
-            sparse.allowed_positions_history.append(np.copy(sparse.allowed_positions))    
+        # CBED mean(diff) map - updates sparse.last_CBED_diff_map - helps for multiple iterations
+        st = time.time()
+        sparse.quant_acquired_data(sparse.current_step)
+        print('time to quant data:', (time.time() - st)*1000, 'milliseconds')
+        
+        # inpaint unacquired positions
+        st = time.time()
+        absent_positions = sparse.acquired_positions == -1    
+        image_result = sparse.image_inpainting(sparse.last_CBED_diff_map, absent_positions)
+        print('inpaint time:', time.time() - st, 'seconds')
+        
+        # record progress
+        sparse.CBED_diff_history.append(np.copy(sparse.last_CBED_diff_map))
+        sparse.inpaint_CBED_diff_history.append(np.copy(image_result))
+        sparse.acquired_positions_history.append(np.copy(sparse.acquired_positions))
+        sparse.allowed_positions_history.append(np.copy(sparse.allowed_positions))    
 
-            if self.experiment_type == 'synth':
-                time.sleep(8) #mimic a slow acquisition process
-            
-            # remove least interesting positions
-            labels, forbidden_ind = sparse.cluster_uncertainty(image_result, components= sparse.clustering_components)
-            sparse.allowed_positions[forbidden_ind] = 0 
-            
-            # forbidden indices are frozen in quant over future rounds but allowed will be updated if existing
+        if self.experiment_type == 'synth':
+            time.sleep(8) #mimic a slow acquisition process
+        
+        # remove least interesting positions
+        labels, forbidden_ind = sparse.cluster_uncertainty(image_result, components= sparse.clustering_components)
+        sparse.allowed_positions[forbidden_ind] = 0 
+        
+        # forbidden indices are frozen in quant over future rounds but allowed will be updated if existing
 
-            # move to next step level
-            sparse.current_step = int(sparse.current_step/2)
+        # move to next step level
+        sparse.current_step = int(sparse.current_step/2)
 
 #%%
 if __name__ == "__main__":
