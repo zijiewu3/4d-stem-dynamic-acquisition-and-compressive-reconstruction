@@ -1017,6 +1017,74 @@ class dynamic_acquisition:
         class_filename = filename + ".pkl"
         with open(class_filename, 'wb') as file:
             pickle.dump(self, file)
+
+def load_from_file(filename): 
+    # Filename is a root name with branching additional files that may exist alongside of it. 
+    # This is intentional to let data be shared easily in many .h5 files.
+
+    def file_exists(file_path):
+        return os.path.exists(file_path)
+    
+    def load_data_from_h5(filename):
+        # returns complete dictionary in lazy fashion
+        loaded_dict = {}
+        with h5py.File(filename, 'r') as h5f:
+            for key in h5f.keys():
+                x, y = map(int, key.split('_'))  # Convert the key back to a tuple
+                loaded_dict[(x, y)] = {
+                    "data": h5f[f"{key}/data"][()],  # Load the actual numpy array
+                    "x": h5f[f"{key}/x"][()],
+                    "y": h5f[f"{key}/y"][()],
+                }
+        return loaded_dict
+    
+    flags = {} # show if file exists
+    dictionary_objects = {} # saved as dictionaries, not arrays - in event class does not exist
+
+    # Load Class Structure
+    if file_exists(filename + ".pkl"):
+        print("File found. Loading class structure and available 4D-STEM data.")
+        # class exists
+        flags["Class"] = {"Exists": True}
+        # load class
+        with open(filename + ".pkl", 'rb') as file:
+            dictionary_objects['object'] = pickle.load(file)
+    else:
+        print("File not found. Class structure cannot be loaded. Defaulting to attempting to locate 4D-STEM datasets.")
+        flags["Class"] = {"Exists": False}
+    
+    print('step done')
+
+    # Load Nonsparse Data
+    if file_exists(filename + "_nonsparse.h5"):
+        flags["nonsparse"] = {"Exists": True}
+        print("Nonsparse dataset found. File will be loaded into dictionary.")
+        dictionary_objects["nonsparse"] = load_data_from_h5(filename + "_nonsparse.h5")
+    else:
+        print("Nonsparse data not found.")
+        flags["nonsparse"] = {"Exists": False}
+
+    # Load Sparse Data
+    if file_exists(filename + "_sparse.h5"):
+        flags["sparse"] = {"Exists": True}
+        print("Sparse dataset found. File will be loaded into dictionary.")
+        dictionary_objects["sparse"] = load_data_from_h5(filename + "_sparse.h5")
+    else:
+        print("Sparse data not found.")
+        flags["sparse"] = {"Exists": False}
+
+    # Load Sparse Convenient Data
+    if file_exists(filename + "_sparse_convenient.h5"):
+        flags["sparse_convenient"] = {"Exists": True}
+        print("Sparse convenient dataset found. File will be loaded into dictionary.")
+        dictionary_objects["sparse_convenient"] = load_data_from_h5(filename + "_sparse_convenient.h5")
+    else:
+        print("Sparse convenient data not found.")
+        flags["sparse_convenient"] = {"Exists": False}
+
+    print(flags)
+
+    return [flags, dictionary_objects]
 #%%
     def run_experiment(self):
         sparse.current_step = sparse.initial_step
