@@ -97,14 +97,14 @@ class H5Loader:
                     print(f"Warning: group '{grp_name}' not found in {h5file.name}; skipping.")
         return result
 
-#%%
-filepath = 'nasicon_crop_crop_test'
-# standard eager loader
-loader = H5Loader(filepath)
+# #%%
+# filepath = 'nasicon_crop_crop_test'
+# # standard eager loader
+# loader = H5Loader(filepath)
 
-# lazy-loading loader
-lazy_loader = H5Loader.from_lazy(filepath)
+# # lazy-loading loader
+# lazy_loader = H5Loader.from_lazy(filepath)
 
-# pull in only a few entries from the “sparse” file:
-subset = H5Loader.load_range(filepath, "sparse", [(0,0), (5,2), (10,10)])
-# subset[(0,0)] is {"data": ..., "x": ..., "y": ...} etc.
+# # pull in only a few entries from the “sparse” file:
+# subset = H5Loader.load_range(filepath, "sparse", [(0,0), (5,2), (10,10)])
+# # subset[(0,0)] is {"data": ..., "x": ..., "y": ...} etc.
