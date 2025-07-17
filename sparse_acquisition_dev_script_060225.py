@@ -110,8 +110,8 @@ class dynamic_acquisition:
         self.eels_dispersion = 1 # eV/channel
         self.eels_offset = 0 # eV of first channel
         self.eels_bin = True # bin full detector in vertical dimension
-        self.param_1d_gaussian = [50, 4, 1, 3, 'linear'] # initial estimate of amplitude, center, sigma, background_length, and string for background model (linear or power_law) - doesn't really matter if initial estimate is wrong
-        self.eels_feature_range = [1, 5] # first and last values to search for feature within given in eV - don't select values outside of what's gathered
+        self.param_1d_gaussian = [50, 20, 1, 10, 'none'] # initial estimate of amplitude, center, sigma, background_length (channels), and string for background model (linear, power_law, or none) - doesn't really matter if initial estimate is wrong
+        self.eels_feature_range = [-2, 2] # first and last values to search for feature within given in eV - don't select values outside of what's gathered
 
         '''
         establish acquisition variables (initial sampling rate vs. maximum sampling rate)
@@ -323,21 +323,27 @@ class dynamic_acquisition:
                 for data in dataset:
                    
                     self.exp_dataset[position_list[ii]] = {}
-                    self.exp_dataset[position_list[ii]]['data'] = data[self.crop_detector[0]:self.crop_detector[1],self.crop_detector[2]:self.crop_detector[3]]
+                    if self.spectral_type == 'eels':
+                        data_temp = data[:,::-1]
+                    else:
+                        data_temp = data
+                    self.exp_dataset[position_list[ii]]['data'] = data_temp[self.crop_detector[0]:self.crop_detector[1],self.crop_detector[2]:self.crop_detector[3]]
+                    
                     self.exp_dataset[position_list[ii]]['x'] = int(position_list[ii][0])
                     self.exp_dataset[position_list[ii]]['y'] = int(position_list[ii][1])
                     #x, y = self.exp_dataset[position_list[ii]]['x'], self.exp_dataset[position_list[ii]]['y']
                     self.acquired_positions[self.exp_dataset[position_list[ii]]['x'],self.exp_dataset[position_list[ii]]['y']] = 1
                     
                     if self.make_convenient_dataset:
-                        img = data
+                        img = data_temp
                         img = img[self.crop_detector[0]:self.crop_detector[1],self.crop_detector[2]:self.crop_detector[3]]
                         
-                        if self.exp_cbed_shape != self.conv_cbed_shape:
+                        if self.spectral_type == 'cbed' and self.exp_cbed_shape != self.conv_cbed_shape:
                             img = cv2.resize(img,self.rescale_detector, interpolation=cv2.INTER_AREA)
                         if self.spectral_type == 'eels' and self.eels_bin == True:
                             img = np.sum(img, axis = 0)
-                            img = img.atleast_2d(img)
+                            img = np.expand_dims(img, axis=0)
+
                         
                         self.convenient_dataset[position_list[ii]] = {"data": img,"x": int(position_list[ii][0]), "y": int(position_list[ii][1])}
 
@@ -454,8 +460,8 @@ class dynamic_acquisition:
         elif self.quant_source == 'conv':
             spectra = self.convenient_dataset[(i,j)]['data']
 
-            if not self.eels_bin:
-                spectra = np.sum(spectra, axis = 0) # axis = 0 should be vertical of detector along perpendicular to dispersion direction
+            
+            spectra = np.sum(spectra, axis = 0) # axis = 0 should be vertical of detector along perpendicular to dispersion direction
 
         spectra_slice = spectra[self.eels_feature_inds]
 
@@ -566,7 +572,7 @@ class dynamic_acquisition:
         
         return pred_gpr_diff
 
-    def eels_gaussian_fit( slice, param_1d_gaussian):
+    def eels_gaussian_fit(self, slice, param_1d_gaussian):
         # assumes 1d input data
         amplitude, center, sigma, background_length, model = param_1d_gaussian # keeping variables straightforward
         slice_inds = np.arange(len(slice))
@@ -590,11 +596,19 @@ class dynamic_acquisition:
             y = np.array(slice[0:background_length])
             x = np.array(slice_inds[0:background_length])
             
-            popt, pcov = curve_fit(power_law, x, y)
-            a, b = popt
+            try:
+                popt, pcov = curve_fit(power_law, x, y)
+                a, b = popt
+            except RuntimeError:
+                p = 0 # nothing found, assume no signal
+                return p
+            
 
             slice_background = power_law(slice_inds, a, b)
             slice_adj = slice - slice_background
+
+        elif model == 'none':
+            slice_adj = slice
 
         var = amplitude, center, sigma
 
@@ -926,7 +940,8 @@ class dynamic_acquisition:
                 
         elif self.VDF_source == "exp":
             cbed = self.exp_dataset
-        a_key = cbed[list(cbed.keys())[0]]
+        a_key = list(cbed.keys())[0]
+        print('test', a_key)
         a_cbed = cbed[a_key]['data']
 
         mask = np.zeros(a_cbed.shape)
@@ -1177,6 +1192,9 @@ def run_experiment(self):
 
         if sparse.spectral_type == 'cbed':
             sparse.make_VDF(pos_list) # generate virtual images and inpaint them
+            print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
+        else:
+            sparse.make_eels_VDF(pos_list)
             print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
 
         if sparse.take_HAADF:

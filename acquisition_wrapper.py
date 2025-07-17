@@ -57,10 +57,13 @@ def acquisition(points, exposure_time, HAADF_only = False, filewriter = True, st
     ### set up detector and fw
     http = HTTPParameterClient(timeout=10)
     response = http.get_param('detector','ntrigger')
-    print(response)
+    print('ntrigger response', response)
     response = http.set_param('detector', 'trigger_mode', 'exts')
+    print('trigger_mode', response)
     response = http.set_param('detector', 'ntrigger', len(points))
+    print('ntrigger', response)
     response = http.set_param('detector', 'nimages', 1)
+    print('nimages', response)
     if exposure_time < 2e-4:
         frame_time = 2.5e-4
     else:

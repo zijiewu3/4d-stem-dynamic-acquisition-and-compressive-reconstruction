@@ -236,7 +236,7 @@ class sparse_sampling_gui(QWidget):
         self.training_backend = False
         self.current_backend = None
 
-        self.attr_need_sync = ['cbed_norm_lower', 'cbed_norm_upper', 'latent_dim', 'n_clusters', 'current_backend']   
+        self.attr_need_sync = ['cbed_norm_lower', 'cbed_norm_upper', 'latent_dim', 'n_clusters', 'current_backend', 'spectral_type']   
         for attr in self.attr_need_sync:
             self.synchronize_attribute(attr)
 
@@ -288,12 +288,19 @@ class sparse_sampling_gui(QWidget):
                     pos_list = sparse.get_pow2_pos() # grab full FOV for present step size
                     print('time to make position list:', (time.time() - st)*1000, 'milliseconds')
                     st = time.time()
+
                     sparse.acquire_data(pos_list, blanker_voltage = self.parent.control_tab.blanker_voltage) # get data for present step size
                     self.parent.control_tab.blanking.setChecked(True)
                     print('time to acquire data:', (time.time() - st)*1000, 'milliseconds')
                     st = time.time()
-                    sparse.make_VDF(pos_list) # generate virtual images and inpaint them
-                    print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
+                    if sparse.spectral_type == 'cbed':
+                        sparse.make_VDF(pos_list) # generate virtual images and inpaint them
+                        print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
+                    else:
+                        sparse.make_eels_VDF(pos_list)
+                        print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
+                    #sparse.make_VDF(pos_list) # generate virtual images and inpaint them
+                    #print('time to make virtual detector images:', (time.time() - st)*1000, 'milliseconds')
 
                     #if sparse.take_HAADF:
                     #    fig = plt.figure()
@@ -433,6 +440,9 @@ class sparse_sampling_gui(QWidget):
             self.data_model = self.parent.data_model
             self.model_name = model_name
         def actual_run(self):
+            if self.data_model.spectral_type == 'eels' and self.model_name == 'autoencoder':
+                print("Autoencoder is not supported for EELS data. Please use NMF or another model.")
+                return
         
             from scipy.spatial import cKDTree
             from scipy.interpolate import RBFInterpolator
@@ -445,7 +455,10 @@ class sparse_sampling_gui(QWidget):
             all_acquired_cbeds = np.array([v['data'] for v in self.data_model.convenient_dataset.values()])
             all_acquired_keys = np.array(list(self.data_model.convenient_dataset.keys()))
             self.tree = cKDTree(all_acquired_keys)
-            all_acquired_cbeds_transformed = contrast_stretch(all_acquired_cbeds, self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper)
+            if self.data_model.spectral_type == 'cbed':
+                all_acquired_cbeds_transformed = contrast_stretch(all_acquired_cbeds, self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper)
+            elif self.data_model.spectral_type == 'eels':
+                all_acquired_cbeds_transformed = np.log10(all_acquired_cbeds + 1)  # log transform for EELS data
             all_acquired_cbeds_transformed = (all_acquired_cbeds_transformed-all_acquired_cbeds_transformed.min())/(all_acquired_cbeds_transformed.max()-all_acquired_cbeds_transformed.min())
 
 
@@ -733,6 +746,18 @@ class control_panel(QWidget):
         self.control_grid.addWidget(QLabel(f"<b>Current Value</b>"), 0, 2)
         self.control_grid.setRowStretch(0, 0)
 
+        self.add_control(label = 'spectral type',
+                         parameter = 'spectral_type',
+                         control_widget = CustomComboBox(
+                             items = ['cbed', 'eels'],
+                             default = self.data_model.spectral_type
+                         ),
+                         row = self.control_grid.rowCount(),
+                         type = str,
+                         callback = 'currentText',
+                         show_current = True
+                        )
+
         
 
         self.add_control(label = 'haadf_exposure_time [s]', 
@@ -828,10 +853,12 @@ class control_panel(QWidget):
                          parameter = 'quant_method',
                          control_widget = CustomComboBox(
                          items = ['cbed_abs_diff',
-                                      'cbed_log_diff',
-                                      'cepstral_abs_diff',
-                                      'predict_inter_diff',
-                                      'predict_gpr_diff',
+                                  'cbed_log_diff',
+                                  'cepstral_abs_diff',
+                                   'predict_inter_diff',
+                                    'predict_gpr_diff',
+                                    'eels_gaussian_fit',
+                                    'eels_background_slope',
                                       'orphan'],
                                 default = self.data_model.quant_method
                             
@@ -905,6 +932,23 @@ class control_panel(QWidget):
                          callback = 'currentText',
                          show_current = True
         )
+
+        self.add_control(label = 'eels_dispersion (eV/channel)',
+                         parameter = 'eels_dispersion',
+                         control_widget = QLineEdit(str(self.data_model.eels_dispersion)),
+                            row = self.control_grid.rowCount(),
+                            type = float,
+                            callback = 'text',
+                            show_current = True
+                        )   
+        self.add_control(label = 'eels_offset',
+                         parameter= 'eels_offset',
+                         control_widget = QLineEdit(str(self.data_model.eels_offset)),
+                            row = self.control_grid.rowCount(),
+                            type = float,
+                            callback = 'text',
+                            show_current = True
+                        )
         
             
 
@@ -1358,12 +1402,18 @@ class CBED_viewer(QWidget):
             # cannot use self.data_model.acquired_positions here since convenient_dataset might not be updated yet for newly acquired pixels
             
             #self.cbed_ax1.imshow(np.log10(self.data_model.convenient_dataset[y,x]['data']+0.01))
-            self.cbed_ax1.imshow(contrast_stretch(self.data_model.convenient_dataset[y,x]['data'], self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper), cmap='gray', alpha=0.8)
+            if self.data_model.spectral_type == 'cbed':
+                self.cbed_ax1.imshow(contrast_stretch(self.data_model.convenient_dataset[y,x]['data'], self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper), cmap='gray', alpha=0.8)
+            elif self.data_model.spectral_type == 'eels':
+                self.cbed_ax1.plot(self.data_model.eels_energy_axis, np.sum(np.log10(self.data_model.convenient_dataset[y,x]['data']+1), axis=0), color='black')
         self.cbed_ax1.set_title(f'{y},{x}')
 
         self.cbed_ax2.clear()
         if self.data_model.current_backend is not None:
-            self.cbed_ax2.imshow(self.data_model.impainted_cbeds[(y, x)])
+            if self.data_model.spectral_type == 'cbed':
+                self.cbed_ax2.imshow(self.data_model.impainted_cbeds[(y, x)])
+            elif self.data_model.spectral_type == 'eels':
+                self.cbed_ax2.plot(self.data_model.eels_energy_axis, np.sum(self.data_model.impainted_cbeds[(y, x)], axis=0), color='black')
 
 
         self.cbed_canvas.draw_idle()
