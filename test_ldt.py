@@ -61,13 +61,13 @@ sparse.haadf_FOV = [128,128]
 sparse.FOV = [128,128] # overwritten during synthetic experiments
 sparse.make_convenient_dataset = True
 sparse.make_convenient_fft = False
-sparse.crop_detector = [0, 130, 0, 1028] # top,bottom,left,right
+sparse.crop_detector = [126, 146, 0, 1028] # top,bottom,left,right
 sparse.rescale_detector = [128,128] # pixels
 sparse.cbed_exposure_time = 1e-3 # seconds
 
 # adjust VDF 4D-STEM range
 sparse.BF_range = [-0.5, 0.5] # In pixels
-sparse.ADF_range = [5,10] # In pixels
+sparse.ADF_range = [2,8] # In pixels
 sparse.VDF_source = 'exp' # 'exp' or 'conv'
 
 sparse.streaming = False
@@ -82,8 +82,8 @@ sparse.clustering_method = 'k_means'
 sparse.plot = False
 
 sparse.spectral_type = 'eels'
-sparse.eels_dispersion = 0.0512
-sparse.eels_offset = -68 * sparse.eels_dispersion
+sparse.eels_dispersion = 0.07946
+sparse.eels_offset = -50 * sparse.eels_dispersion
 
 # Take nonsparse dataset (proof of concept verification)
 sparse.take_nonsparse = False # Note, currently assumes same FOV as sparse dataset and square
@@ -91,3 +91,4 @@ sparse.begin_experiment()
 gui = sparse_sampling_gui(sparse)
 gui.show()
 sys.exit(app.exec())
+

@@ -27,7 +27,7 @@ from matplotlib.figure import Figure
 from skimage import exposure
 import numpy as np
 from sparse_acquisition_dev_script_060225 import dynamic_acquisition, load_from_file
-
+import threading
 class RangeSelector(QWidget):
     def __init__(self, parent):
         super().__init__()
@@ -245,6 +245,11 @@ class sparse_sampling_gui(QWidget):
 
         self.cbed_tab = CBED_viewer(parent=self)
         self.tabs.addTab(self.cbed_tab, "CBED Viewer")
+
+        self.monitor_tab = LiveMonitor(parent=self)
+        self.tabs.addTab(self.monitor_tab, "Live Monitoring")
+
+    
     
     def synchronize_attribute(self, attr):
         if not hasattr(self.data_model, attr):
@@ -260,7 +265,20 @@ class sparse_sampling_gui(QWidget):
         for attr in self.attr_need_sync:
             self.synchronize_attribute(attr)
 
+    
+    class live_monitoring(QObject):
+        stop = pyqtSignal()
+        error = pyqtSignal(str)
+        def __init__(self, parent):
+            super().__init__()
+            self.parent = parent
         
+        def run(self):
+            print('Starting live monitoring...')
+
+    
+
+
     class live_experiment(QObject):
         
         finished = pyqtSignal()
@@ -619,6 +637,129 @@ class sparse_sampling_gui(QWidget):
             print(f"Experiment loaded from: {filename_base}")
 
 
+class LiveMonitor(QWidget):
+    
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.parent = parent
+        self.setWindowTitle("Live Monitor")
+        self.layout = QVBoxLayout()
+        self.setLayout(self.layout)
+        self.start_button = QPushButton("Start Live Monitoring")
+        self.start_button.setCheckable(True)
+        self.start_button.setChecked(False)
+
+        self.layout.addWidget(self.start_button)
+
+        self.figure = plt.figure(figsize=(10, 6))
+        self.ax = self.figure.add_subplot(111)
+        self.plot_obj = self.ax.imshow(np.zeros((512, 1028)), cmap=plt.get_cmap('gray'), animated=True)
+
+        self.figure_canvas = SaveableFigureCanvas(self.figure, parent=self)
+        self.layout.addWidget(self.figure_canvas)
+        
+        self.images = [None]
+        self.thread = None
+        self.stop_event = threading.Event()
+
+        self.start_button.toggled.connect(self.toggle_monitoring)
+
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.update_plot)
+        self.timer.start(100)  # Update every 100 ms
+
+    def toggle_monitoring(self):
+        """
+        Toggle the live monitoring state.
+        If the button is checked, start monitoring; if unchecked, stop monitoring.
+        """
+        if self.start_button.isChecked():
+            self.start_button.setText("Stop Live Monitoring")
+            self.start_button.setStyleSheet("color: red; font-weight: bold;")
+            self.stop_event.clear()
+            self.thread = threading.Thread(target=self.monitoring_loop)
+            self.thread.start()
+        else:
+            self.start_button.setText("Start Live Monitoring")
+            self.start_button.setStyleSheet("color: green; font-weight: bold;")
+            self.stop_event.set()
+            if self.thread is not None:
+                self.thread.join()
+
+    def monitoring_loop(self):
+        import win32com
+        import os
+        import time
+        from PIL import Image
+        from io import BytesIO
+        import requests
+        
+        app_name        = "PyScanner01.Application"
+        VI_path         = "C:\\FPGA\\PyScanner_FPGA_6124_01\\PyScanner_FPGA_6124_01.exe\\FPGA PyScanner\\FPGA_PyScanner_01.vi"   # was: 06052023
+        exe_path        = "C:\\FPGA\\PyScanner_FPGA_6124_01\\PyScanner_FPGA_6124_01.exe"	
+        response = requests.put('http://10.42.41.10/detector/api/1.8.0/config/trigger_mode', json={"value": "exte"})
+        response = requests.put('http://10.42.41.10/detector/api/1.8.0/config/count_time', json = {'value': 0.09})
+        response = requests.put('http://10.42.41.10/detector/api/1.8.0/config/frame_time', json = {'value': 0.1})
+        response = requests.put('http://10.42.41.10/detector/api/1.8.0/config/ntrigger', json = {'value': 1000000000})
+        response = requests.put('http://10.42.41.10/detector/api/1.8.0/command/arm', json={})
+        
+        #FPGAscan        = labview_og.getvireference(VI_path)
+        #scan_window = live_library_items(api, '4DSTEM_dynamic', window, dim)
+        #fpga = FPGA_control(FPGAscan, interactive, api, stem_controller)
+        try:
+            labview_og = win32com.client.Dispatch(app_name)
+        except Exception as e:
+            # exe_path = 'E:\\FPGA 04192023\\STEM FPGA\\builds\\BEPyAE.exe' # this is not called pyscanner, but still *opens* pyscanner (in addition to the BEPs ui) # og C:\\Users\\sjz\\Dropbox (ORNL)\\0 FPGA PyScanner\\FPGA PyScanner 120222 01\\builds\\PyScanner_01.exe'
+            os.startfile(exe_path)
+            time.sleep(5) # Why?
+            labview_og = win32com.client.Dispatch(app_name)
+        # labview_og      = win32com.client.Dispatch(app_name)
+
+        FPGAscan        = labview_og.getvireference(VI_path)
+        FPGAscan.setcontrolvalue('set_AO2_V', 0) 
+
+        response = requests.put('http://10.42.41.10/monitor/api/1.8.0/config/mode', json={"value": "enabled"})
+        while not self.stop_event.is_set():
+            tic = time.time() 
+            FPGAscan.setcontrolvalue('set_AO2_V', 3.3) 
+            FPGAscan.setcontrolvalue('do_set_output_val', 1)
+            while (FPGAscan.getcontrolvalue('do_set_output_val')==1):
+                time.sleep(0.0001)
+            toc = time.time()
+            #print(f'Time taken to blank beam: {time.time() - tic} seconds')
+            FPGAscan.setcontrolvalue('set_AO2_V', 0) 
+            FPGAscan.setcontrolvalue('do_set_output_val', 1)
+            while (FPGAscan.getcontrolvalue('do_set_output_val')==1):
+                time.sleep(0.0001)
+            try:
+                image = requests.get('http://10.42.41.10/monitor/api/1.8.0/images/monitor')
+                img = Image.open(BytesIO(image.content))
+                img_array = np.array(img)
+                self.images[0] = img_array
+                
+            except Exception as e:
+                print('Error fetching image:', e)
+        response = requests.put('http://10.42.41.10/monitor/api/1.8.0/config/mode', json={"value": "disabled"})
+        FPGAscan.setcontrolvalue('set_AO2_V', 0)
+
+
+    def update_plot(self):
+        """
+        Update the plot with the latest image data.
+        This method is called periodically to refresh the displayed image.
+        """
+        if self.images[0] is not None:
+            self.plot_obj.set_data(self.images[0][:,::-1])
+            self.plot_obj.autoscale()
+            self.figure.canvas.draw_idle()
+
+    def closeEvent(self, a0):
+        self.timer.stop()
+        self.stop_event.set()
+        a0.accept()  # Accept the close event to close the widget
+        return super().closeEvent(a0)
+
+
 class control_panel(QWidget):
     def __init__(self, parent=None):
         super().__init__()
@@ -859,6 +1000,7 @@ class control_panel(QWidget):
                                     'predict_gpr_diff',
                                     'eels_gaussian_fit',
                                     'eels_background_slope',
+                                    'eels_center_of_mass',
                                       'orphan'],
                                 default = self.data_model.quant_method
                             
