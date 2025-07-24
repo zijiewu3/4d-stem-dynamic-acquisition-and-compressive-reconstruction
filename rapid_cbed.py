@@ -7,6 +7,7 @@ from wrappers import HTTPParameterClient, download_latest_series, load_data
 from acquisition_wrapper import process_binary_messages
 import time
 import requests
+from gui_util import grab_time
 class rapid_cbed:
     def __init__(self):
         self.haadf = np.zeros((128, 128))
@@ -19,6 +20,11 @@ class rapid_cbed:
         self.ntriggers = 1
         self.images = [np.zeros((512, 1028))]
         self.blanker_voltage = 3.3 # V
+        self.data_files = {}
+        self.root = './'
+        self.curr_haadf_dict = None
+        self.curr_cbed_dict = None
+
     def acquire_haadf(self):
         from acquisition_wrapper import acquisition
         blank_beam(self.blanker_voltage)
@@ -31,7 +37,17 @@ class rapid_cbed:
 
         data, AO0s, AO1s, HAADF_image = acquisition(haadf_array, exposure_time = self.haadf_exposure, HAADF_only = True)
         
+        haadf = {'data':HAADF_image,
+                 'exposure_time':self.haadf_exposure,  
+                 'timestamp': grab_time(format='readable'),
+                 'type': 'HAADF',
+                 'name': f"{len(self.data_files)}_HAADF_{grab_time(format='timestamp')}",
+        }
+        
         self.haadf = HAADF_image
+
+        self.process_save(haadf)
+
     def acquire_cbed(self, filewriter = True, streaming = False):
         blank_beam(self.blanker_voltage)
 
@@ -153,12 +169,69 @@ class rapid_cbed:
         if streaming:
             datasets = [[process_binary_messages(msg) for msg in received_images[1:-1]]]
 
-        self.images = datasets[0] if datasets else np.zeros((512, 1028))
+        data = datasets[0] if datasets else np.zeros((512, 1028))
+
+        cbed = {
+            "data": data,
+            "x": x_voltage,
+            "y": y_voltage,
+            "exposure_time": self.cbed_exposure,
+            'wait_time': self.cbed_wait,
+            "timestamp": grab_time(format='readable'),
+            "type": 'CBED',
+            "name": f"{len(self.data_files)}_CBED_{grab_time(format='timestamp')}",
+        }
+
+        self.images = data
+
+        self.process_save(cbed)
+
+        
+
+
+
         self.AO2s = np.asarray(AO2s)
         self.AO3s = np.asarray(AO3s)
 
         return datasets, AO0s, AO1s, AI0s
     
+
+    def process_save(self, data):
+        """
+        Process and save the acquired data. Save the data dictionary as a pickle file.
+        Add the data entry to the data_files dictionary.
+        
+        Parameters
+        ----------
+        data : dict
+            The data dictionary containing 'data', 'x', 'y', 'exposure_time', 'timestamp', 'type', and 'name'.
+        """
+        import pickle
+        from pathlib import Path
+        file_name = f"{data['name']}.pkl"
+        file_path = Path(self.root) / file_name
+        with open(file_path, 'wb') as f:
+            pickle.dump(data, f)
+        
+        self.data_files[data['name']] = data
+        if data['type'] == 'CBED':
+            self.curr_cbed_dict = data
+        elif data['type'] == 'HAADF':
+            self.curr_haadf_dict = data
+        # remove the data entry from the dictionary to save memory
+        self.data_files[data['name']].pop('data', None)  # Remove the 'data' key to save memory
+        self.data_files[data['name']]['path'] = str(file_path)  # Store the file path instead
+        print(f"Data saved to {file_path}")
+
+        import json
+        # Save the data_files dictionary to a JSON file
+        json_file_path = Path(self.root) / "data_files.json"
+        with open(json_file_path, 'w') as json_file:
+            json.dump(self.data_files, json_file, indent=4)
+
+
+
+
     def set_up_VOs(self, x_voltage, y_voltage):
         FPGA_framerate_flag = FPGAscan.getcontrolvalue('data_rate')
         if FPGA_framerate_flag == 0:

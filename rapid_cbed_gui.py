@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QPushButton, QComboBox,
     QCheckBox, QSpinBox,
     QFileDialog, QMenu,
+    QListWidget
 )
 from PyQt6.QtGui import QImage, QPixmap, QFont, QGuiApplication
 from PyQt6.QtCore import Qt, QObject, pyqtSignal, pyqtSlot, QTimer
@@ -51,6 +52,14 @@ class rapid_cbed_gui(QWidget):
         self.right_layout = QVBoxLayout()
         self.overall_layout.addLayout(self.left_layout)
         self.overall_layout.addLayout(self.right_layout)
+
+        self.file_list_layout = QVBoxLayout()
+        self.overall_layout.addLayout(self.file_list_layout)
+        self.file_list_widget = QListWidget()
+        self.file_list_layout.addWidget(self.file_list_widget)
+        self.file_list_widget.itemDoubleClicked.connect(lambda: self.load_data_file(self.file_list_widget.currentItem()))
+
+
 
 
         # Add widgets and layout setup here
@@ -116,6 +125,9 @@ class rapid_cbed_gui(QWidget):
         self.cbed_position_label = QLabel(f"CBED Position: {self.data_model.cbed_position}")
         self.left_layout.addWidget(self.cbed_position_label)
 
+        self.haadf_metadata_label = QLabel("")
+        self.left_layout.addWidget(self.haadf_metadata_label)
+
         self.cbed_button_control_label = QLabel("CBED Controls")
         self.cbed_button_control_label.setFont(QFont("Arial", 16, QFont.Weight.Bold))
         self.right_layout.addWidget(self.cbed_button_control_label)
@@ -171,9 +183,44 @@ class rapid_cbed_gui(QWidget):
         self.slider_label = QLabel(f"{self.cbed_slider.value()+1} / {len(self.data_model.images)}")
         self.slider_layout.addWidget(self.slider_label)
 
+        self.cbed_metadata_label = QLabel("")
+        self.right_layout.addWidget(self.cbed_metadata_label)
+
         self.cbed_slider.valueChanged.connect(lambda: self.update_cbed_image(self.cbed_slider.value()))
         self.update_cbed_image(self.cbed_slider.value())
+
+        self.update_file_list()
+
+
         
+
+    def update_file_list(self):
+        self.file_list_widget.clear()
+        for file_name in self.data_model.data_files.keys():
+            self.file_list_widget.addItem(file_name)
+    
+    def load_data_file(self, item):
+        import pickle
+        if self.data_model.data_files[item.text()]['type'] == 'HAADF':
+            self.data_model.curr_haadf_dict = self.data_model.data_files[item.text()]
+            with open(self.data_model.curr_haadf_dict['path'], 'rb') as f:
+                haadf = pickle.load(f)['data']
+            self.data_model.haadf = haadf
+            self.haadf_canvas.redraw()
+            if self.data_model.curr_haadf_dict is not None:
+                self.haadf_metadata_label.setText(f"{self.data_model.curr_haadf_dict['name']}")
+
+        if self.data_model.data_files[item.text()]['type'] == 'CBED':
+            self.data_model.curr_cbed_dict = self.data_model.data_files[item.text()]
+            with open(self.data_model.curr_cbed_dict['path'], 'rb') as f:
+                cbed = pickle.load(f)['data']
+            self.data_model.images = cbed
+            self.cbed_slider.setMaximum(len(self.data_model.images) - 1)
+            self.cbed_slider.setValue(0)
+            self.update_cbed_image(0)
+
+            if self.data_model.curr_cbed_dict is not None:
+                self.cbed_metadata_label.setText(f"{self.data_model.curr_cbed_dict['name']}")
 
 
         
@@ -265,6 +312,10 @@ class rapid_cbed_gui(QWidget):
             self.data_model.acquire_haadf()
             print("HAADF acquisition complete.")
             self.haadf_canvas.redraw()
+            if self.data_model.curr_haadf_dict is not None:
+                self.haadf_metadata_label.setText(f"{self.data_model.curr_haadf_dict['name']}")
+            self.update_file_list()
+            self.file_list_widget.setCurrentRow(self.file_list_widget.count() - 1)  # Select the last item
         except Exception as e:
             print("Error during HAADF acquisition:", e)
             
@@ -277,6 +328,11 @@ class rapid_cbed_gui(QWidget):
             self.cbed_slider.setMaximum(len(self.data_model.images) - 1)
             self.cbed_slider.setValue(0)
             self.update_cbed_image(0)  # Update the first image
+
+            if self.data_model.curr_cbed_dict is not None:
+                self.cbed_metadata_label.setText(f"{self.data_model.curr_cbed_dict['name']}")
+            self.update_file_list()
+            self.file_list_widget.setCurrentRow(self.file_list_widget.count() - 1)  # Select the last item
         except Exception as e:
             print("Error during CBED acquisition:", e)
             traceback.print_exc()

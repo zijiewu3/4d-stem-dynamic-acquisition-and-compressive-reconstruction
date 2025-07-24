@@ -272,4 +272,9 @@ class SaveableFigureCanvas(FigureCanvas):
         QGuiApplication.clipboard().setPixmap(pixmap)
         print("Figure copied to clipboard.")
 
-    
+def grab_time(format='readable'):
+    from datetime import datetime
+    if format == 'readable':
+        return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    elif format == 'timestamp':
+        return datetime.now().strftime("%Y%m%d_%H%M%S")
