@@ -39,6 +39,7 @@ FPGAscan        = labview_og.getvireference(VI_path)
 
 
 
+
 def blank_beam(blank_voltage = 5):
     FPGAscan.setcontrolvalue('set_AO3_V', blank_voltage) #set scan type to blank beam
     FPGAscan.setcontrolvalue('do_set_output_val', 1)
@@ -102,6 +103,7 @@ def set_VO_custom(points, pixel_time, FPGA_framerate, HAADF_only = "False", coun
             AO2s += [0]*(pixel_ts-trigger_length-dead_time)
             AO3s += [0]*count_ts
             AO3s += [blanker_voltage]*(pixel_ts-dead_time-count_ts)
+    AO3s[-1] = blanker_voltage # ensure the last point is blanked
         
 
     

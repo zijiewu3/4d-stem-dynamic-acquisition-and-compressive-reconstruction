@@ -13,12 +13,12 @@ from FPGA_utils import *
 import matplotlib.pyplot as plt
 import threading
 import zmq
-import lz4.block
+
 import ast
 
 
 def process_binary_messages(received_image):
-
+    import lz4.block
     dtype_dict = {
         'uint8': np.uint8,
         'uint16': np.uint16,

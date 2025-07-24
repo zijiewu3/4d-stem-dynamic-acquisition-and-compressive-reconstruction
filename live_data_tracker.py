@@ -28,185 +28,7 @@ from skimage import exposure
 import numpy as np
 from sparse_acquisition_dev_script_060225 import dynamic_acquisition, load_from_file
 import threading
-class RangeSelector(QWidget):
-    def __init__(self, parent):
-        super().__init__()
-
-        self.parent = parent
-
-        self.lower_spin = QSpinBox()
-        self.upper_spin = QSpinBox()
-
-        self.lower_spin.setRange(0,25)
-        self.upper_spin.setRange(75, 100)
-
-        self.lower_spin.setValue(10)
-        self.upper_spin.setValue(90)
-
-        self.lower_spin.valueChanged.connect(self.sync_lower)
-        self.upper_spin.valueChanged.connect(self.sync_upper)
-
-        layout = QHBoxLayout()
-        layout.addWidget(QLabel("Lower bound:"))
-        layout.addWidget(self.lower_spin)
-        layout.addWidget(QLabel("Upper bound:"))
-        layout.addWidget(self.upper_spin)
-        self.setLayout(layout)
-
-    def sync_lower(self, val):
-        # Prevent upper from going below lower
-        if val > self.upper_spin.value():
-            self.upper_spin.setValue(val)
-
-    def sync_upper(self, val):
-        # Prevent lower from going above upper
-        if val < self.lower_spin.value():
-            self.lower_spin.setValue(val)
-
-
-def contrast_stretch(series,p1,p2):
-  if series.ndim == 2:
-    # If the input is a 2D array, reshape it to 3D with a single channel
-    series_reshaped = series.reshape(1, series.shape[0], series.shape[1])
-  else:
-    # If the input is already 3D, we assume it has a shape like (n_images, height, width)
-    series_reshaped = series
-  
-  transformed = np.array([exposure.rescale_intensity(im, (np.percentile(im,p1), np.percentile(im,p2))) for im in series_reshaped])
-  return transformed.reshape(series.shape)
-
-def clear_layout(layout):
-    while layout.count():
-        item = layout.takeAt(0)
-        widget = item.widget()
-        if widget is not None:
-            widget.deleteLater()
-        elif item.layout() is not None:
-            clear_layout(item.layout())
-
-def invoke_callback(obj, method_name, *args, **kwargs):
-    """
-    Invoke a method on an object by name, passing any arguments.
-    This is useful for dynamically calling methods in PyQt6.
-    """
-    method = getattr(obj, method_name, None)
-    if callable(method):
-        return method(*args, **kwargs)
-    else:
-        raise AttributeError(f"Method {method_name} not found on {obj.__class__.__name__}")
-    
-class LineEditPair_int(QWidget):
-    def __init__(self, label_text, parent=None):
-        super().__init__(parent)
-        layout = QHBoxLayout()
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        self.line_edit0 = QLineEdit()
-        self.line_edit1 = QLineEdit()
-
-        layout.addWidget(self.line_edit0)
-        layout.addWidget(self.line_edit1)
-        self.setLayout(layout)
-        self.set_value(label_text)
-
-    def get_value(self):
-        return [int(float(self.line_edit0.text())),  int(float(self.line_edit1.text()))]
-    def set_value(self, value):
-        if isinstance(value, (list, tuple)) and len(value) == 2:
-            self.line_edit0.setText(str(value[0]))
-            self.line_edit1.setText(str(value[1]))
-        else:
-            raise ValueError("Value must be a list or tuple of two integers.")
-        
-class LineEditGroup_int(QWidget):
-    def __init__(self, label_text, n_elements):
-        super().__init__()
-        layout = QHBoxLayout()
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        self.line_edits = [QLineEdit() for _ in range(n_elements)]
-
-        for line_edit in self.line_edits:
-            layout.addWidget(line_edit)
-
-        self.setLayout(layout)
-        self.set_value(label_text)
-    def get_value(self):
-        return [int(float(line_edit.text())) for line_edit in self.line_edits]
-    def set_value(self, value):
-        if isinstance(value, (list, tuple)) and len(value) == len(self.line_edits):
-            for line_edit, val in zip(self.line_edits, value):
-                line_edit.setText(str(val))
-
-class checkbox_initialized(QCheckBox):
-    def __init__(self, value):
-        super().__init__()
-        self.setChecked(value)
-
-class CustomComboBox(QComboBox):
-    def __init__(self, items, default=None, parent=None):
-        super().__init__(parent)
-
-        # Add items to the dropdown
-        self.addItems(items)
-
-        # Set default selection if specified
-        if default in items:
-            self.setCurrentText(default)
-        elif items:
-            self.setCurrentIndex(-1)  # fallback to first item if no default provided
-
-class SaveableFigureCanvas(FigureCanvas):
-    from PyQt6.QtCore import QPoint
-    def __init__(self, figure=None, parent=None):
-        if figure is None:
-            figure = Figure()
-        super().__init__(figure)
-        self.setParent(parent)
-
-        # Enable custom context menu
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.customContextMenuRequested.connect(self._open_context_menu)
-
-    def _open_context_menu(self, pos: QPoint):
-        menu = QMenu(self)
-        save_action = menu.addAction("Save Figure As...")
-        copy_action = menu.addAction("Copy Figure to Clipboard")
-        action = menu.exec(self.mapToGlobal(pos))
-        if action == save_action:
-            self.save_figure()
-        elif action == copy_action:
-            self.copy_to_clipboard()
-
-    def _save_figure(self):
-        file_path, _ = QFileDialog.getSaveFileName(
-            self,
-            "Save Figure",
-            "",
-            "PNG Files (*.png);;PDF Files (*.pdf);;All Files (*)"
-        )
-        if file_path:
-            self.figure.savefig(file_path)
-
-    def copy_to_clipboard(self):
-        self.draw()  # Ensure the canvas is updated
-
-        # Get pixel size from renderer (cast to int)
-        width, height = map(int, self.renderer.get_canvas_width_height())
-
-        # Get RGBA byte buffer
-        rgba_bytes = self.buffer_rgba()
-        rgba_array = np.frombuffer(rgba_bytes, dtype=np.uint8).reshape((height, width, 4))
-
-        # Make a copy to ensure memory is managed correctly
-        rgba_copy = np.copy(rgba_array)
-
-        # Create QImage and copy to clipboard
-        bytes_per_line = 4 * width
-        qimage = QImage(rgba_copy.data, width, height, bytes_per_line, QImage.Format.Format_RGBA8888)
-        pixmap = QPixmap.fromImage(qimage)
-        QGuiApplication.clipboard().setPixmap(pixmap)
-        print("Figure copied to clipboard.")
+from gui_util import *
 
 
 class sparse_sampling_gui(QWidget):
@@ -476,6 +298,7 @@ class sparse_sampling_gui(QWidget):
             if self.data_model.spectral_type == 'cbed':
                 all_acquired_cbeds_transformed = contrast_stretch(all_acquired_cbeds, self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper)
             elif self.data_model.spectral_type == 'eels':
+                all_acquired_cbeds = all_acquired_cbeds[:, :, self.data_model.eels_feature_inds]
                 all_acquired_cbeds_transformed = np.log10(all_acquired_cbeds + 1)  # log transform for EELS data
             all_acquired_cbeds_transformed = (all_acquired_cbeds_transformed-all_acquired_cbeds_transformed.min())/(all_acquired_cbeds_transformed.max()-all_acquired_cbeds_transformed.min())
 
@@ -1495,7 +1318,7 @@ class CBED_viewer(QWidget):
         self.backend_widget.currentTextChanged.connect(lambda: self.parent.set_backend(self.backend_widget.currentText()))
 
         self.latent_dim_widget = QSpinBox()
-        self.latent_dim_widget.setRange(4,17)
+        self.latent_dim_widget.setRange(2,18)
         self.latent_dim_widget.setValue(self.parent.latent_dim)
         self.latent_dim_widget.setSingleStep(1)
         self.latent_dim_widget.valueChanged.connect(lambda: self.parent.set_latent_dim(self.latent_dim_widget.value()))
@@ -1548,6 +1371,8 @@ class CBED_viewer(QWidget):
                 self.cbed_ax1.imshow(contrast_stretch(self.data_model.convenient_dataset[y,x]['data'], self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper), cmap='gray', alpha=0.8)
             elif self.data_model.spectral_type == 'eels':
                 self.cbed_ax1.plot(self.data_model.eels_energy_axis, np.sum(np.log10(self.data_model.convenient_dataset[y,x]['data']+1), axis=0), color='black')
+                self.cbed_ax1.axvline(self.data_model.eels_feature_range[0], color='gray', linestyle='--')
+                self.cbed_ax1.axvline(self.data_model.eels_feature_range[1], color='gray', linestyle='--')
         self.cbed_ax1.set_title(f'{y},{x}')
 
         self.cbed_ax2.clear()
@@ -1555,7 +1380,9 @@ class CBED_viewer(QWidget):
             if self.data_model.spectral_type == 'cbed':
                 self.cbed_ax2.imshow(self.data_model.impainted_cbeds[(y, x)])
             elif self.data_model.spectral_type == 'eels':
-                self.cbed_ax2.plot(self.data_model.eels_energy_axis, np.sum(self.data_model.impainted_cbeds[(y, x)], axis=0), color='black')
+                self.cbed_ax2.plot(np.linspace(self.data_model.eels_feature_range[0], self.data_model.eels_feature_range[1], num = len(self.data_model.eels_feature_inds)), 
+                                   np.sum(self.data_model.impainted_cbeds[(y, x)], axis=0), color='black')
+                
 
 
         self.cbed_canvas.draw_idle()

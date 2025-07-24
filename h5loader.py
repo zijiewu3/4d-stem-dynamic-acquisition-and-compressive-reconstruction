@@ -39,8 +39,13 @@ class H5Loader:
                     # store handle for later slicing
                     self.data[suf] = h5py.File(h5file, "r")
                 else:
-                    with h5py.File(h5file, "r") as f:
-                        self.data[suf] = self._eager_load(f)
+                    if suf != 'nonsparse':
+                        with h5py.File(h5file, "r") as f:
+                            self.data[suf] = self._eager_load(f)
+                    else:
+                        # groups are named in "f0", "f1", ..., "fN" format
+                        with h5py.File(h5file, "r") as f:
+                            self.data[suf] = [f[grp]["data"][:] for grp in f]
             else:
                 self.flags[suf] = False
 
