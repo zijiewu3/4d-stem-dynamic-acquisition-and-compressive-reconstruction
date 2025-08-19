@@ -280,6 +280,23 @@ class rapid_cbed_gui(QWidget):
             self.vline = self.ax.axvline(x=self.curr_x, color='red', linestyle='--')
             self.hline = self.ax.axhline(y=self.curr_y, color='red', linestyle='--')
             self.draw_idle()
+            #self.parent._update_cbed_position()
+
+        def redraw_without_sync_from_data_model(self):
+            self.ax.clear()
+            if self.adf_map is not None:
+                self.im = self.ax.imshow(self.adf_map, cmap='gray')
+            else:
+                self.im = None
+
+            self.curr_x = self.data_model.cbed_position[0]
+            self.curr_y = self.data_model.cbed_position[1]
+
+            self.vline = self.ax.axvline(x=self.curr_x, color='red', linestyle='--')
+            self.hline = self.ax.axhline(y=self.curr_y, color='red', linestyle='--')
+            self.draw_idle()
+            #self.parent._update_cbed_position()
+
 
         def on_press(self, event):
             if event.inaxes != self.ax:
