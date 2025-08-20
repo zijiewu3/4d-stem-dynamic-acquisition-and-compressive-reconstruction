@@ -120,18 +120,18 @@ class rapid_cbed:
             thread = threading.Thread(target=worker_thread, args=(received_images,stop_event))
             thread.start()
 
-                
-
-
-
-
         ### set up FPGA
         
         x_voltage = self.cbed_position[1]/self.haadf.shape[1] * 5 - 2.5
         y_voltage = self.cbed_position[0]/self.haadf.shape[0] * 5 - 2.5
-        AO0s, AO1s, AO2s, AO3s = FPGAscan.set_up_VOs(x_voltage, y_voltage)
+        AO0s, AO1s, AO2s, AO3s = self.set_up_VOs(x_voltage, y_voltage)
 
         print('AO lengths', len(AO0s), len(AO1s), len(AO2s), len(AO3s))
+
+        AO0s = np.array(AO0s)
+        AO1s = np.array(AO1s)
+        AO2s = np.array(AO2s)
+        AO3s = np.array(AO3s)
 
         arm_FPGA(FPGAscan, AO0s, AO1s, AO2s, AO3s)
 

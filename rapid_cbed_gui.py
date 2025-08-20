@@ -164,7 +164,7 @@ class rapid_cbed_gui(QWidget):
 
 
         self.cbed_button = QPushButton("Acquire CBED")
-        self.cbed_button.clicked.connect(self.data_model.acquire_cbed)
+        self.cbed_button.clicked.connect(self.acquire_cbed)
         self.right_layout.addWidget(self.cbed_button)
 
         self.cbed_canvas = SaveableFigureCanvas(Figure(figsize=(10, 10)))
