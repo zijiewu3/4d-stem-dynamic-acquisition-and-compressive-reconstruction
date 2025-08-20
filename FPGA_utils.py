@@ -46,6 +46,8 @@ def blank_beam(blank_voltage = 5):
 def unblank_beam():
     FPGAscan.setcontrolvalue('set_AO3_V', 0) #set scan type to unblank beam
     FPGAscan.setcontrolvalue('do_set_output_val', 1)
+def read_blanker_voltage():
+    return FPGAscan.getcontrolvalue('get_AO3_V')
 
 
 

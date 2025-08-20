@@ -35,6 +35,7 @@ class combined_dynamic_sampling_fast_cbed(QWidget):
         #self.fast_cbed_tab.haadf_canvas.curr_y = self.sparse_gui.cbed_tab.canvas.curr_y
 
         self.fast_cbed_tab.haadf_canvas.adf_map = self.sparse_gui.cbed_tab.canvas.adf_map
+        self.RapidCbed.haadf = self.sparse_gui.cbed_tab.canvas.adf_map
         self.fast_cbed_tab.haadf_canvas.redraw_without_sync_from_data_model()
         self.fast_cbed_tab._update_cbed_position()
         print('current x,y:', self.fast_cbed_tab.haadf_canvas.curr_x, self.fast_cbed_tab.haadf_canvas.curr_y)
