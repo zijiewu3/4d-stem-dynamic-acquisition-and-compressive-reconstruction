@@ -66,6 +66,7 @@ class dynamic_acquisition:
         self.inpaint_BF_images = []
         self.inpaint_ADF_images = []
         self.label_map_history = []
+        self.com_map = {} # center of mass map for eels_center_of_mass quantification
                 
         'dynamic acquisition parameters'
         self.experiment_type = 'synth'        
@@ -394,7 +395,7 @@ class dynamic_acquisition:
                 task = dask.delayed(self.par_code_diff)(update_inds[0][i],update_inds[1][i],r)
                 # Append the tasks to the to-do list
                 dask_list.append(task)
-        elif self.quant_method in ['eels_gaussian_fit', 'eels_cross_correlate', 'eels_background_slope']:
+        elif self.quant_method in ['eels_gaussian_fit', 'eels_cross_correlate', 'eels_background_slope','eels_center_of_mass']:
             for i in range(0,len(update_inds[0])):
                 # Dask is generating a list of tasks to perform
                 # print(i)
@@ -472,6 +473,9 @@ class dynamic_acquisition:
         #     CBED_diff_list = self.eels_cross_correlate(spectra_slice,mask)
         elif self.quant_method == 'eels_background_slope':
             CBED_diff_list = self.eels_background_slope(spectra_slice)
+        elif self.quant_method == 'eels_center_of_mass':
+            CBED_diff_list, com_loc_x = self.eels_center_of_mass(spectra_slice, self.param_1d_gaussian)
+            self.com_map[(i,j)] = com_loc_x
         else:
             CBED_diff_list = 0 # do not update, orphaned position
     
@@ -632,6 +636,57 @@ class dynamic_acquisition:
 
         return p[0] # corresponds to amplitude of 1d gaussian
 
+    def eels_center_of_mass(self, slice, param_1d_gaussian):
+        # assumes 1d input data
+        noise_threshold, center, radius, background_length, model = param_1d_gaussian # keeping variables straightforward
+        slice_inds = np.arange(len(slice))
+
+        # remove background
+        if model == 'linear':
+            # linear background, checks front and back of slice for background
+            y = np.concatenate((slice[:background_length],slice[-background_length:]))
+            x = np.concatenate((slice_inds[0:background_length],slice_inds[-background_length:]))
+            m,b = np.polyfit(x, y, 1)
+
+            slice_background = m*slice_inds + b
+            slice_adj = slice - slice_background
+
+        elif model == 'power_law':
+            # power law background, considers only front of slice
+
+            def power_law(x, a, b):
+                return a * (x ** b)
+
+            y = np.array(slice[0:background_length])
+            x = np.array(slice_inds[0:background_length])
+            
+            try:
+                popt, pcov = curve_fit(power_law, x, y)
+                a, b = popt
+            except RuntimeError:
+                p = 0 # nothing found, assume no signal
+                return p
+            
+
+            slice_background = power_law(slice_inds, a, b)
+            slice_adj = slice - slice_background
+
+        elif model == 'none':
+            slice_adj = slice
+
+        # threshold slice to remove noise
+        slice_adj[slice_adj < noise_threshold] = noise_threshold # set noise threshold to zero
+
+        # calculate center of mass
+        total_intensity = np.sum(slice_adj[center-radius:center+radius])
+        cx = np.sum(slice_inds[center-radius:center+radius] * slice_adj[center-radius:center+radius]) / total_intensity
+        cx_val = slice_adj[int(cx)] # value at center of mass
+        if cx < center-radius or cx > center+radius:
+            print('Center of mass is outside of the expected range. Check background subtraction.')
+            return 0,0
+
+        return cx_val, cx
+
     def eels_background_slope(self, slice):
         slice_inds = np.arange(len(slice))
         # find background slope
@@ -784,18 +839,29 @@ class dynamic_acquisition:
         
         known_x = x_indices[known_indices]
         known_y = y_indices[known_indices]
-        known_values = image[known_indices]  # known pixel values
+        known_values = image[known_indices]+1e-5  # known pixel values
         
         # Create a grid for interpolation
         grid_x, grid_y = np.meshgrid(np.arange(image.shape[1]), np.arange(image.shape[0]))
         
         # Perform interpolation using griddata
-        inpainted_values = griddata(
-            (known_x, known_y), 
-            known_values, 
-            (grid_x, grid_y), 
-            method='cubic'
-        )
+        try:
+            inpainted_values = griddata(
+                (known_x, known_y), 
+                known_values, 
+                (grid_x, grid_y), 
+                method='cubic'
+            )
+        except ValueError as e:
+            raise ValueError("Interpolation failed. Ensure that the input data is suitable for interpolation.") from e
+            print("Interpolation error:", e)
+            # Fallback to nearest neighbor if cubic fails
+            inpainted_values = griddata(
+                (known_x, known_y), 
+                known_values, 
+                (grid_x, grid_y), 
+                method='nearest'
+            )
         
         # Fill in the missing values according to the mask
         inpainted_image = np.where(mask, inpainted_values, image)

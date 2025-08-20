@@ -614,7 +614,7 @@ class control_panel(QWidget):
         self.blanking.setStyleSheet("color: blue; font-weight: bold;")
         self.blanking.setCheckable(True)
         self.blanking.setChecked(False)
-        self.blanking.toggled.connect(self.toggle_blanking)
+        self.blanking.clicked.connect(self.toggle_blanking)
         self.status_labels_layout.addWidget(self.blanking)
 
         self.blanker_voltage = 3.0

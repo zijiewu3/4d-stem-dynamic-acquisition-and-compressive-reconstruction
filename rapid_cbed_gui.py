@@ -101,7 +101,7 @@ class rapid_cbed_gui(QWidget):
         self.blanking.setStyleSheet("color: blue; font-weight: bold;")
         self.blanking.setCheckable(True)
         self.blanking.setChecked(False)
-        self.blanking.toggled.connect(self.toggle_blanking)
+        self.blanking.clicked.connect(self.toggle_blanking)
         self.blanking_layout.addWidget(self.blanking)
 
        
@@ -412,25 +412,28 @@ class rapid_cbed_gui(QWidget):
         """
         Start the HAADF acquisition in a separate thread.
         """
-        from PyQt6.QtCore import QThread
-        self.haadf_thread = QThread()
+#        from PyQt6.QtCore import QThread
+#        self.haadf_thread = QThread()
         self.haadf_acquisition = self.acquire_haadf_object(self)
-        self.haadf_acquisition.moveToThread(self.haadf_thread)
-        self.haadf_thread.started.connect(lambda: QTimer.singleShot(0, self.haadf_acquisition.run))
-        self.haadf_thread.started.connect(lambda: self.haadf_button.setStyleSheet("color: green; font-weight: bold;"))
-        self.haadf_acquisition.finished.connect(self.haadf_thread.quit)
-        self.haadf_thread.finished.connect(self.haadf_acquisition.deleteLater)
-        self.haadf_thread.finished.connect(self.haadf_thread.deleteLater)
-        self.haadf_acquisition.finished.connect(lambda: self.haadf_button.setStyleSheet("color: black; font-weight: normal;"))
-        self.haadf_acquisition.error.connect(lambda error_msg: print(f"HAADF acquisition error: {error_msg}"))
+#        self.haadf_acquisition.moveToThread(self.haadf_thread)
+#        self.haadf_thread.started.connect(lambda: QTimer.singleShot(0, self.haadf_acquisition.run))
+#        self.haadf_thread.started.connect(lambda: self.haadf_button.setStyleSheet("color: green; font-weight: bold;"))
+#        self.haadf_acquisition.finished.connect(self.haadf_thread.quit)
+#        self.haadf_thread.finished.connect(self.haadf_acquisition.deleteLater)
+#        self.haadf_thread.finished.connect(self.haadf_thread.deleteLater)
+#        self.haadf_acquisition.finished.connect(lambda: self.haadf_button.setStyleSheet("color: black; font-weight: normal;"))
+#        self.haadf_acquisition.error.connect(lambda error_msg: print(f"HAADF acquisition error: {error_msg}"))
 
-        print("Starting HAADF acquisition in a separate thread...")
-        self.haadf_thread.start()
+        self.haadf_acquisition.run()
+
+        #print("Starting HAADF acquisition in a separate thread...")
+        #self.haadf_thread.start()
 
     def acquire_cbed(self):
         """
         Start the CBED acquisition in a separate thread.
         """
+        blank_beam(self.data_model.blanker_voltage)
         from PyQt6.QtCore import QThread
         self.cbed_thread = QThread()
         self.cbed_acquisition = self.acquire_cbed_object(self)
@@ -457,6 +460,7 @@ class rapid_cbed_gui(QWidget):
         def __init__(self, parent):
             super().__init__()
             self.parent = parent
+            #blank_beam(self.parent.data_model.blanker_voltage)
             self.data_model = parent.data_model
 
         def run(self):
@@ -482,7 +486,7 @@ class rapid_cbed_gui(QWidget):
                 if self.data_model.curr_cbed_dict is not None:
                     self.parent.cbed_metadata_label.setText(f"{self.data_model.curr_cbed_dict['name']}")
                 self.parent.update_file_list()
-                self.parent.file_list_widget.setCurrentRow(self.file_list_widget.count() - 1)  # Select the last item
+                self.parent.file_list_widget.setCurrentRow(self.parent.file_list_widget.count() - 1)  # Select the last item
             except Exception as e:
                 print("Error during CBED acquisition:", e)
                 traceback.print_exc()

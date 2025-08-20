@@ -8,9 +8,12 @@ import sys
 from PyQt6 import QtCore, QtWidgets
 import pickle
 class combined_dynamic_sampling_fast_cbed(QWidget):
-    def __init__(self):
+    def __init__(self, sparse = None):
         super().__init__()
-        self.sparse = dynamic_acquisition()
+        if sparse is None:
+            self.sparse = dynamic_acquisition()
+        else:
+            self.sparse = sparse
         self.sparse_gui = sparse_sampling_gui(self.sparse)
         self.RapidCbed = rapid_cbed()
         self.RapidCbedGUI = rapid_cbed_gui(self.RapidCbed)

@@ -2,12 +2,20 @@
 import numpy as np
 from matplotlib import pyplot as plt
 from live_data_tracker import contrast_stretch, SaveableFigureCanvas
-from FPGA_utils import blank_beam, unblank_beam, FPGAscan, arm_FPGA
+from FPGA_utils import blank_beam, unblank_beam, arm_FPGA
 from wrappers import HTTPParameterClient, download_latest_series, load_data
 from acquisition_wrapper import process_binary_messages
 import time
 import requests
 from gui_util import grab_time
+import win32com.client, pythoncom
+import os
+#from pyscanner_cbed_acquisition import FPGA_control, ronchi_acquisition
+
+#from nion.swift.Facade import API_1 as api
+
+
+
 class rapid_cbed:
     def __init__(self):
         self.haadf = np.zeros((128, 128))
@@ -25,8 +33,32 @@ class rapid_cbed:
         self.curr_haadf_dict = None
         self.curr_cbed_dict = None
 
+        
+
+        
+
+        
+        #rint('FPGAscan is', self.FPGAscan)
+
     def acquire_haadf(self):
         from acquisition_wrapper import acquisition
+        app_name        = "PyScanner01.Application"
+        VI_path         = "C:\\FPGA\\PyScanner_FPGA_6124_01\\PyScanner_FPGA_6124_01.exe\\FPGA PyScanner\\FPGA_PyScanner_01.vi"   # was: 06052023
+        exe_path        = "C:\\FPGA\\PyScanner_FPGA_6124_01\\PyScanner_FPGA_6124_01.exe"		
+        #VI_path         = "C:\\FPGA\\FPGA_PyScanner 092023 01\\FPGA_PyScanner 092023 01\\FPGA_PyScanner.exe\\FPGA PyScanner\\FPGA_PyScanner_01.vi"   # was: 06052023
+        #exe_path        = "C:\\FPGA\\FPGA_PyScanner 092023 01\\FPGA_PyScanner 092023 01\\FPGA_PyScanner.exe"
+
+        #FPGAscan        = labview_og.getvireference(VI_path)
+        #scan_window = live_library_items(api, '4DSTEM_dynamic', window, dim)
+        #fpga = FPGA_control(FPGAscan, interactive, api, stem_controller)
+        try:
+            labview_og = win32com.client.Dispatch(app_name)
+        except Exception as e:
+            # exe_path = 'E:\\FPGA 04192023\\STEM FPGA\\builds\\BEPyAE.exe' # this is not called pyscanner, but still *opens* pyscanner (in addition to the BEPs ui) # og C:\\Users\\sjz\\Dropbox (ORNL)\\0 FPGA PyScanner\\FPGA PyScanner 120222 01\\builds\\PyScanner_01.exe'
+            os.startfile(exe_path)
+            time.sleep(5) # Why?
+            labview_og = win32com.client.Dispatch(app_name)
+        FPGAscan = labview_og.getvireference(VI_path)
         blank_beam(self.blanker_voltage)
         haadf_array = []
         for ii in np.linspace(-2.5, 2.5, self.haadf_dim):
@@ -49,7 +81,27 @@ class rapid_cbed:
         self.process_save(haadf)
 
     def acquire_cbed(self, filewriter = True, streaming = False):
-        blank_beam(self.blanker_voltage)
+        app_name        = "PyScanner01.Application"
+        VI_path         = "C:\\FPGA\\PyScanner_FPGA_6124_01\\PyScanner_FPGA_6124_01.exe\\FPGA PyScanner\\FPGA_PyScanner_01.vi"   # was: 06052023
+        exe_path        = "C:\\FPGA\\PyScanner_FPGA_6124_01\\PyScanner_FPGA_6124_01.exe"		
+        #VI_path         = "C:\\FPGA\\FPGA_PyScanner 092023 01\\FPGA_PyScanner 092023 01\\FPGA_PyScanner.exe\\FPGA PyScanner\\FPGA_PyScanner_01.vi"   # was: 06052023
+        #exe_path        = "C:\\FPGA\\FPGA_PyScanner 092023 01\\FPGA_PyScanner 092023 01\\FPGA_PyScanner.exe"
+
+        #FPGAscan        = labview_og.getvireference(VI_path)
+        #scan_window = live_library_items(api, '4DSTEM_dynamic', window, dim)
+        #fpga = FPGA_control(FPGAscan, interactive, api, stem_controller)
+        try:
+            labview_og = win32com.client.Dispatch(app_name)
+        except Exception as e:
+            # exe_path = 'E:\\FPGA 04192023\\STEM FPGA\\builds\\BEPyAE.exe' # this is not called pyscanner, but still *opens* pyscanner (in addition to the BEPs ui) # og C:\\Users\\sjz\\Dropbox (ORNL)\\0 FPGA PyScanner\\FPGA PyScanner 120222 01\\builds\\PyScanner_01.exe'
+            os.startfile(exe_path)
+            time.sleep(5) # Why?
+            labview_og = win32com.client.Dispatch(app_name)
+        # labview_og      = win32com.client.Dispatch(app_name)
+        print(labview_og)
+
+        self.FPGAscan        = labview_og.getvireference(VI_path)
+    #     blank_beam(self.blanker_voltage)
 
         http = HTTPParameterClient(timeout=10)
   
@@ -67,7 +119,7 @@ class rapid_cbed:
             # note that currently the first 10% of the frame_time are dead time.
             frame_time = exposure_time * 1.25
         # try setting the frame_time of dectris a bit shorter for the frame dropping issue?
-        response = http.set_param('detector', 'frame_time', exposure_time*1.15) # the minimum allowed frame time seems to be 222 us (2e-4 s)
+        response = http.set_param('detector', 'frame_time', frame_time/1.25*1.15) # the minimum allowed frame time seems to be 222 us (2e-4 s)
         response2 = http.set_param('detector', 'count_time', exposure_time) # this can  be as low as 5e-8 s (50 ns)
         print('count_time', response2)
 
@@ -134,16 +186,16 @@ class rapid_cbed:
         AO2s = np.array(AO2s)
         AO3s = np.array(AO3s)
 
-        arm_FPGA(FPGAscan, AO0s, AO1s, AO2s, AO3s)
+        arm_FPGA(self.FPGAscan, AO0s, AO1s, AO2s, AO3s)
 
         ### Run the scan
         response = http.arm_detector()
         print('arm_detector response', response)
-        FPGAscan.setcontrolvalue('do_scan', 1)
+        self.FPGAscan.setcontrolvalue('do_scan', 1)
         scanning = True
         scanning_tic = time.time()
         while (scanning==True):
-            scanning = FPGAscan.getcontrolvalue('do_scan')
+            scanning = self.FPGAscan.getcontrolvalue('do_scan')
         scanning_toc = time.time()
         print('scanning took', scanning_toc - scanning_tic, 'seconds')
         
@@ -160,7 +212,7 @@ class rapid_cbed:
         
 
 
-        AI0s = np.asarray(FPGAscan.getcontrolvalue('image_AI0'))
+        AI0s = np.asarray(self.FPGAscan.getcontrolvalue('image_AI0'))
 
         ### download and process data
         
@@ -193,6 +245,8 @@ class rapid_cbed:
 
         self.AO2s = np.asarray(AO2s)
         self.AO3s = np.asarray(AO3s)
+
+#        labview_og.Quit()
 
         return datasets, AO0s, AO1s, AI0s
     
@@ -234,7 +288,7 @@ class rapid_cbed:
 
 
     def set_up_VOs(self, x_voltage, y_voltage):
-        FPGA_framerate_flag = FPGAscan.getcontrolvalue('data_rate')
+        FPGA_framerate_flag = self.FPGAscan.getcontrolvalue('data_rate')
         if FPGA_framerate_flag == 0:
             FPGA_framerate = 1e-6
         elif FPGA_framerate_flag == 1:

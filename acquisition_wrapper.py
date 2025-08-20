@@ -71,7 +71,8 @@ def acquisition(points, exposure_time, HAADF_only = False, filewriter = True, st
     else:
         # note that currently the first 10% of the frame_time are dead time.
         frame_time = exposure_time * 1.25
-    response = http.set_param('detector', 'frame_time', frame_time) # the minimum allowed frame time seems to be 222 us (2e-4 s)
+    # setting DECTRIS's frame time to be slightly smaller than the FPGA frame time now (1.15x vs 1.25x). See if this helps with the frame dropping issue?
+    response = http.set_param('detector', 'frame_time', frame_time/1.25*1.15) # the minimum allowed frame time seems to be 222 us (2e-4 s)
     response2 = http.set_param('detector', 'count_time', exposure_time) # this can  be as low as 5e-8 s (50 ns)
     print('count_time', response2)
 
@@ -81,13 +82,15 @@ def acquisition(points, exposure_time, HAADF_only = False, filewriter = True, st
     #r = requests.put('http://10.42.41.10/detector/api/1.8.0/config/nimages', json={'value': 1})
 
     response = http.get_param('detector','ntrigger')
-    print(response)
+    print('ntrigger response', response)
 
     headers = {
         "Content-Type": "application/json"
     }
 
     if filewriter:
+
+        print('filewriter enabled')
 
         response = requests.put('http://10.42.41.10/filewriter/api/1.8.0/config/mode', json={'value':'enabled'}, headers=headers)
         print('fw response', response)
