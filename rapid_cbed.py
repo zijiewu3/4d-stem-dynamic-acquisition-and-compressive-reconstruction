@@ -66,7 +66,8 @@ class rapid_cbed:
         else:
             # note that currently the first 10% of the frame_time are dead time.
             frame_time = exposure_time * 1.25
-        response = http.set_param('detector', 'frame_time', frame_time) # the minimum allowed frame time seems to be 222 us (2e-4 s)
+        # try setting the frame_time of dectris a bit shorter for the frame dropping issue?
+        response = http.set_param('detector', 'frame_time', exposure_time*1.15) # the minimum allowed frame time seems to be 222 us (2e-4 s)
         response2 = http.set_param('detector', 'count_time', exposure_time) # this can  be as low as 5e-8 s (50 ns)
         print('count_time', response2)
 

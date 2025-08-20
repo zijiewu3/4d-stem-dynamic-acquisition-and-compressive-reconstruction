@@ -3,6 +3,7 @@ import sys
 import numpy as np
 import matplotlib.pyplot as plt  # for plt.get_cmap()
 import traceback
+from FPGA_utils import blank_beam, unblank_beam, read_blanker_voltage
 import cv2
 
 from PyQt6.QtWidgets import (
@@ -70,6 +71,10 @@ class sparse_sampling_gui(QWidget):
 
         self.monitor_tab = LiveMonitor(parent=self)
         self.tabs.addTab(self.monitor_tab, "Live Monitoring")
+
+        self.check_blanker_loop = QTimer(self)
+        self.check_blanker_loop.timeout.connect(self.control_tab.check_blanker_voltage)
+        self.check_blanker_loop.start(250)  # Check every 0.25 second
 
     
     
@@ -663,12 +668,11 @@ class control_panel(QWidget):
         from FPGA_utils import blank_beam, unblank_beam
         if self.blanking.isChecked():
             blank_beam(self.blanker_voltage)
-            self.blanking.setText("Blanking: Yes")
-            self.blanking.setStyleSheet("color: green; font-weight: bold;")
+            
         else:
             unblank_beam()
-            self.blanking.setText("Blanking: No")
-            self.blanking.setStyleSheet("color: blue; font-weight: bold;")
+            
+        self.check_blanker_voltage()  # Update the button text based on the current voltage
 
     def update_blank_voltage(self, text):
         """
@@ -686,6 +690,24 @@ class control_panel(QWidget):
             print(f"Blank voltage set to: {self.blanker_voltage} V")
         except ValueError:
             print("Invalid blank voltage value. Please enter a valid number.")
+
+    def check_blanker_voltage(self):
+        if self.parent.data_model.experiment_type == 'synth':
+            return
+        try:
+            current_voltage = read_blanker_voltage()
+        except Exception as e:
+            return
+        if current_voltage < self.blanker_voltage/2:
+            self.blanking.setChecked(False)
+            self.blanking.setText("Blanking: No")
+            self.blanking.setStyleSheet("color: blue; font-weight: bold;")
+        else:
+            self.blanking.setChecked(True)
+            self.blanking.setText("Blanking: Yes")
+            self.blanking.setStyleSheet("color: green; font-weight: bold;")
+
+
 
 
     def switch_label_to_yes(self, label):

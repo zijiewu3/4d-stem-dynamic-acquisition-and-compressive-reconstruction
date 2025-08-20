@@ -3,7 +3,8 @@ import numpy as np
 import matplotlib.pyplot as plt  # for plt.get_cmap()
 import traceback
 import cv2
-
+import os
+import time
 from PyQt6.QtWidgets import (
     QApplication,
     QWidget,
@@ -19,6 +20,7 @@ from PyQt6.QtWidgets import (
     QFileDialog, QMenu,
     QListWidget
 )
+from FPGA_utils import blank_beam, unblank_beam, read_blanker_voltage
 from PyQt6.QtGui import QImage, QPixmap, QFont, QGuiApplication
 from PyQt6.QtCore import Qt, QObject, pyqtSignal, pyqtSlot, QTimer
 
@@ -39,7 +41,7 @@ class rapid_cbed_gui(QWidget):
     """
     GUI for rapid CBED acquisition.
     """
-    def __init__(self, data_model=None):
+    def __init__(self, data_model=None, default_path= './'):
         super().__init__()
         if data_model is None:
             data_model = rapid_cbed()
@@ -56,14 +58,40 @@ class rapid_cbed_gui(QWidget):
         self.file_list_layout = QVBoxLayout()
         self.overall_layout.addLayout(self.file_list_layout)
         self.file_list_widget = QListWidget()
+        self.file_list_widget.setMinimumWidth(200)
         self.file_list_layout.addWidget(self.file_list_widget)
         self.file_list_widget.itemDoubleClicked.connect(lambda: self.load_data_file(self.file_list_widget.currentItem()))
 
 
 
 
+
         # Add widgets and layout setup here
         self.init_ui()
+
+        directory = QFileDialog.getExistingDirectory(self, "Select Directory", default_path)
+
+        if directory:
+            self.data_model.root = directory
+        else:
+            self.data_model.root = default_path
+        
+        data_file_path = os.path.join(self.data_model.root, 'data_files.json')
+        if os.path.exists(data_file_path):
+            import json
+            try:
+                with open(data_file_path, 'r') as f:
+                    self.data_model.data_files = json.load(f)
+                
+            except Exception as e:
+                print(f"Error loading data files: {e}")
+        self.update_file_list()
+
+        self.check_blanker_loop = QTimer(self)
+        self.check_blanker_loop.timeout.connect(self.check_blanker_voltage)
+        self.check_blanker_loop.start(250)  # Check every 0.25 second
+
+        
 
     def init_ui(self):
         # Example UI elements
@@ -119,7 +147,7 @@ class rapid_cbed_gui(QWidget):
         self.left_layout.addWidget(self.haadf_button)
 
         self.haadf_canvas = self.MapWithCursor(self)
-        self.haadf_canvas.cursor_released_signal.connect(self._update_cbed_position)
+        self.haadf_canvas.cursor_released_signal.connect(self.update_cbed_upon_cursor_release)
         self.left_layout.addWidget(self.haadf_canvas)
 
         self.cbed_position_label = QLabel(f"CBED Position: {self.data_model.cbed_position}")
@@ -170,6 +198,7 @@ class rapid_cbed_gui(QWidget):
         self.cbed_canvas = SaveableFigureCanvas(Figure(figsize=(10, 10)))
         self.right_layout.addWidget(self.cbed_canvas)
         self.cbed_canvas.ax = self.cbed_canvas.figure.add_subplot(111)
+        #self.cbed_canvas.im = None
         self.cbed_canvas.ax.set_title("CBED Image")
 
         self.slider_layout = QHBoxLayout()
@@ -191,6 +220,7 @@ class rapid_cbed_gui(QWidget):
 
         self.update_file_list()
 
+        
 
         
 
@@ -201,9 +231,13 @@ class rapid_cbed_gui(QWidget):
     
     def load_data_file(self, item):
         import pickle
+        from pathlib import Path
+        
         if self.data_model.data_files[item.text()]['type'] == 'HAADF':
             self.data_model.curr_haadf_dict = self.data_model.data_files[item.text()]
-            with open(self.data_model.curr_haadf_dict['path'], 'rb') as f:
+            file_name = Path(self.data_model.curr_haadf_dict['path']).name
+            new_path = os.path.join(self.data_model.root, file_name)
+            with open(new_path, 'rb') as f:
                 haadf = pickle.load(f)['data']
             self.data_model.haadf = haadf
             self.haadf_canvas.redraw()
@@ -212,7 +246,9 @@ class rapid_cbed_gui(QWidget):
 
         if self.data_model.data_files[item.text()]['type'] == 'CBED':
             self.data_model.curr_cbed_dict = self.data_model.data_files[item.text()]
-            with open(self.data_model.curr_cbed_dict['path'], 'rb') as f:
+            file_name = Path(self.data_model.curr_cbed_dict['path']).name
+            new_path = os.path.join(self.data_model.root, file_name)
+            with open(new_path, 'rb') as f:
                 cbed = pickle.load(f)['data']
             self.data_model.images = cbed
             self.cbed_slider.setMaximum(len(self.data_model.images) - 1)
@@ -227,10 +263,21 @@ class rapid_cbed_gui(QWidget):
     def update_cbed_image(self, index):
         if index < 0 or index >= len(self.data_model.images):
             return
-        self.cbed_canvas.ax.imshow(contrast_stretch(self.data_model.images[index], 2, 99), cmap='gray')
+        if not hasattr(self.cbed_canvas, 'im') or self.cbed_canvas.im is None:
+            self.cbed_canvas.im = self.cbed_canvas.ax.imshow(contrast_stretch(self.data_model.images[index], 2, 99), vmin=0, vmax=1, cmap='gray')
+        else:
+            print('cbed updated')
+            #self.cbed_canvas.ax.imshow(contrast_stretch(self.data_model.images[index], 2, 99), vmin=0, vmax=1, cmap='gray')
+            self.cbed_canvas.im.set_data(contrast_stretch(self.data_model.images[index], 2, 99)) 
+            self.cbed_canvas.figure.canvas.draw_idle()
+            
+        #self.cbed_canvas.ax.imshow(contrast_stretch(self.data_model.images[index], 2, 99), cmap='gray')
         self.cbed_canvas.draw_idle()
 
         self.slider_label.setText(f"{index + 1} / {len(self.data_model.images)}")
+
+    def update_cbed_upon_cursor_release(self, x, y):
+        self._update_cbed_position()
 
     def _update_cbed_position(self):
         self.cbed_position_label.setText(f"CBED Position: {self.data_model.cbed_position}")
@@ -280,6 +327,23 @@ class rapid_cbed_gui(QWidget):
             self.vline = self.ax.axvline(x=self.curr_x, color='red', linestyle='--')
             self.hline = self.ax.axhline(y=self.curr_y, color='red', linestyle='--')
             self.draw_idle()
+            #self.parent._update_cbed_position()
+
+        def redraw_without_sync_from_data_model(self):
+            self.ax.clear()
+            if self.adf_map is not None:
+                self.im = self.ax.imshow(self.adf_map, cmap='gray')
+            else:
+                self.im = None
+
+            self.curr_x = self.data_model.cbed_position[0]
+            self.curr_y = self.data_model.cbed_position[1]
+
+            self.vline = self.ax.axvline(x=self.curr_x, color='red', linestyle='--')
+            self.hline = self.ax.axhline(y=self.curr_y, color='red', linestyle='--')
+            self.draw_idle()
+            #self.parent._update_cbed_position()
+
 
         def on_press(self, event):
             if event.inaxes != self.ax:
@@ -306,38 +370,124 @@ class rapid_cbed_gui(QWidget):
                     self.data_model.cbed_position = [int(x), int(y)]
                     self.cursor_released_signal.emit(x, y)  # Emit the signal with cursor coordinates
         
+    class acquire_haadf_object(QObject):
+        """
+        This class is used to run the HAADF acquisition in a separate thread.
+        It allows the GUI to remain responsive during the acquisition process.
+        """
+        finished = pyqtSignal()
+        error = pyqtSignal(str)
 
-    def acquire_haadf(self):
-        try:
-            self.data_model.acquire_haadf()
-            print("HAADF acquisition complete.")
-            self.haadf_canvas.redraw()
-            if self.data_model.curr_haadf_dict is not None:
-                self.haadf_metadata_label.setText(f"{self.data_model.curr_haadf_dict['name']}")
-            self.update_file_list()
-            self.file_list_widget.setCurrentRow(self.file_list_widget.count() - 1)  # Select the last item
-        except Exception as e:
-            print("Error during HAADF acquisition:", e)
+        def __init__(self, parent):
+            super().__init__()
+            self.parent = parent
+            self.data_model = parent.data_model
             
 
+        def run(self):
+            try:
+                self.actual_run()
+                
+            except Exception as e:
+                error_msg = traceback.format_exc()
+                self.error.emit(error_msg)
+                print("Error during HAADF acquisition:", e)
+                time.sleep(0.5)
+
+            self.finished.emit()
+
+        def actual_run(self):
+            try:
+                self.data_model.acquire_haadf()
+                print("HAADF acquisition complete.")
+                self.parent.haadf_canvas.redraw()
+                if self.data_model.curr_haadf_dict is not None:
+                    self.parent.haadf_metadata_label.setText(f"{self.data_model.curr_haadf_dict['name']}")
+                self.parent.update_file_list()
+                self.parent.file_list_widget.setCurrentRow(self.parent.file_list_widget.count() - 1)  # Select the last item
+            except Exception as e:
+                print("Error during HAADF acquisition:", e)
+
+    def acquire_haadf(self):
+        """
+        Start the HAADF acquisition in a separate thread.
+        """
+        from PyQt6.QtCore import QThread
+        self.haadf_thread = QThread()
+        self.haadf_acquisition = self.acquire_haadf_object(self)
+        self.haadf_acquisition.moveToThread(self.haadf_thread)
+        self.haadf_thread.started.connect(lambda: QTimer.singleShot(0, self.haadf_acquisition.run))
+        self.haadf_thread.started.connect(lambda: self.haadf_button.setStyleSheet("color: green; font-weight: bold;"))
+        self.haadf_acquisition.finished.connect(self.haadf_thread.quit)
+        self.haadf_thread.finished.connect(self.haadf_acquisition.deleteLater)
+        self.haadf_thread.finished.connect(self.haadf_thread.deleteLater)
+        self.haadf_acquisition.finished.connect(lambda: self.haadf_button.setStyleSheet("color: black; font-weight: normal;"))
+        self.haadf_acquisition.error.connect(lambda error_msg: print(f"HAADF acquisition error: {error_msg}"))
+
+        print("Starting HAADF acquisition in a separate thread...")
+        self.haadf_thread.start()
 
     def acquire_cbed(self):
-        print("Starting CBED acquisition...")
-        try:
-            self.data_model.acquire_cbed()
-            self.cbed_slider.setMaximum(len(self.data_model.images) - 1)
-            self.cbed_slider.setValue(0)
-            self.update_cbed_image(0)  # Update the first image
+        """
+        Start the CBED acquisition in a separate thread.
+        """
+        from PyQt6.QtCore import QThread
+        self.cbed_thread = QThread()
+        self.cbed_acquisition = self.acquire_cbed_object(self)
+        self.cbed_acquisition.moveToThread(self.cbed_thread)
+        self.cbed_thread.started.connect(lambda: QTimer.singleShot(0, self.cbed_acquisition.run))
+        self.cbed_thread.started.connect(lambda: self.cbed_button.setStyleSheet("color: green; font-weight: bold;"))
+        self.cbed_acquisition.finished.connect(self.cbed_thread.quit)
+        self.cbed_thread.finished.connect(self.cbed_acquisition.deleteLater)
+        self.cbed_thread.finished.connect(self.cbed_thread.deleteLater)
+        self.cbed_acquisition.finished.connect(lambda: self.cbed_button.setStyleSheet("color: black; font-weight: normal;"))
+        self.cbed_acquisition.error.connect(lambda error_msg: print(f"CBED acquisition error: {error_msg}"))
 
-            if self.data_model.curr_cbed_dict is not None:
-                self.cbed_metadata_label.setText(f"{self.data_model.curr_cbed_dict['name']}")
-            self.update_file_list()
-            self.file_list_widget.setCurrentRow(self.file_list_widget.count() - 1)  # Select the last item
-        except Exception as e:
-            print("Error during CBED acquisition:", e)
-            traceback.print_exc()
+        print("Starting CBED acquisition in a separate thread...")
+        self.cbed_thread.start()   
+            
+    class acquire_cbed_object(QObject):
+        """
+        This class is used to run the CBED acquisition in a separate thread.
+        It allows the GUI to remain responsive during the acquisition process.
+        """
+        finished = pyqtSignal()
+        error = pyqtSignal(str)
+
+        def __init__(self, parent):
+            super().__init__()
+            self.parent = parent
+            self.data_model = parent.data_model
+
+        def run(self):
+            try:
+                self.actual_run()
+            except Exception as e:
+                error_msg = traceback.format_exc()
+                self.error.emit(error_msg)
+                print("Error during CBED acquisition:", e)
+                time.sleep(0.5)
+
+            self.finished.emit()
+
         
-        print("CBED acquisition complete.") 
+        def actual_run(self):
+            print("Starting CBED acquisition...")
+            try:
+                self.data_model.acquire_cbed()
+                self.parent.cbed_slider.setMaximum(len(self.data_model.images) - 1)
+                self.parent.cbed_slider.setValue(0)
+                self.parent.update_cbed_image(0)  # Update the first image
+
+                if self.data_model.curr_cbed_dict is not None:
+                    self.parent.cbed_metadata_label.setText(f"{self.data_model.curr_cbed_dict['name']}")
+                self.parent.update_file_list()
+                self.parent.file_list_widget.setCurrentRow(self.file_list_widget.count() - 1)  # Select the last item
+            except Exception as e:
+                print("Error during CBED acquisition:", e)
+                traceback.print_exc()
+            
+            print("CBED acquisition complete.") 
 
     def toggle_blanking(self):
         """
@@ -347,12 +497,24 @@ class rapid_cbed_gui(QWidget):
         from FPGA_utils import blank_beam, unblank_beam
         if self.blanking.isChecked():
             blank_beam(self.data_model.blanker_voltage)
-            self.blanking.setText("Blanking: Yes")
-            self.blanking.setStyleSheet("color: green; font-weight: bold;")
+            
         else:
             unblank_beam()
+        self.check_blanker_voltage()
+
+    def check_blanker_voltage(self):
+        try:
+            current_voltage = read_blanker_voltage()
+        except Exception as e:
+            return
+        if current_voltage < self.data_model.blanker_voltage/2:
+            self.blanking.setChecked(False)
             self.blanking.setText("Blanking: No")
             self.blanking.setStyleSheet("color: blue; font-weight: bold;")
+        else:
+            self.blanking.setChecked(True)
+            self.blanking.setText("Blanking: Yes")
+            self.blanking.setStyleSheet("color: green; font-weight: bold;")
 
     def update_blank_voltage(self, text):
         """
