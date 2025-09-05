@@ -36,8 +36,8 @@ class RangeSelector(QWidget):
         self.lower_spin = QSpinBox()
         self.upper_spin = QSpinBox()
 
-        self.lower_spin.setRange(0,25)
-        self.upper_spin.setRange(75, 100)
+        self.lower_spin.setRange(0,99)
+        self.upper_spin.setRange(1, 100)
 
         self.lower_spin.setValue(10)
         self.upper_spin.setValue(90)
@@ -62,16 +62,61 @@ class RangeSelector(QWidget):
         if val < self.lower_spin.value():
             self.lower_spin.setValue(val)
 
+class RangeSelector_new(QWidget):
+    def __init__(self, parent, min, max):
+        super().__init__()
 
-def contrast_stretch(series,p1,p2):
+        self.parent = parent
+
+        self.lower_spin = QSpinBox()
+        self.upper_spin = QSpinBox()
+
+        self.lower_spin.setRange(min,max-1)
+        self.upper_spin.setRange(min+1, max)
+
+        self.lower_spin.setValue(min)
+        self.upper_spin.setValue(max)
+
+        self.lower_spin.valueChanged.connect(self.sync_lower)
+        self.upper_spin.valueChanged.connect(self.sync_upper)
+
+        layout = QHBoxLayout()
+        layout.addWidget(QLabel("Lower bound:"))
+        layout.addWidget(self.lower_spin)
+        layout.addWidget(QLabel("Upper bound:"))
+        layout.addWidget(self.upper_spin)
+        self.setLayout(layout)
+
+    def sync_lower(self, val):
+        # Prevent upper from going below lower
+        if val > self.upper_spin.value():
+            self.upper_spin.setValue(val)
+
+    def sync_upper(self, val):
+        # Prevent lower from going above upper
+        if val < self.lower_spin.value():
+            self.lower_spin.setValue(val)
+    
+    def reset_min_max(self, min, max):
+        self.lower_spin.setRange(min, max-1)
+        self.upper_spin.setRange(min+1, max)
+        self.lower_spin.setValue(min)
+        self.upper_spin.setValue(max)
+
+
+def contrast_stretch(series,p1,p2, limits_value_type = 'percentile'):
   if series.ndim == 2:
     # If the input is a 2D array, reshape it to 3D with a single channel
     series_reshaped = series.reshape(1, series.shape[0], series.shape[1])
   else:
     # If the input is already 3D, we assume it has a shape like (n_images, height, width)
     series_reshaped = series
-  
-  transformed = np.array([exposure.rescale_intensity(im, (np.percentile(im,p1), np.percentile(im,p2))) for im in series_reshaped])
+
+  if limits_value_type == 'absolute':
+    transformed = np.array([exposure.rescale_intensity(im, (p1, p2)) for im in series_reshaped])
+
+  elif limits_value_type == 'percentile':
+    transformed = np.array([exposure.rescale_intensity(im, (np.percentile(im,p1), np.percentile(im,p2))) for im in series_reshaped])
   return transformed.reshape(series.shape)
 
 def clear_layout(layout):

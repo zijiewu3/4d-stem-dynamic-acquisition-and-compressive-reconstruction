@@ -147,7 +147,7 @@ class rapid_cbed_gui(QWidget):
         self.left_layout.addWidget(self.haadf_button)
 
         self.haadf_canvas = self.MapWithCursor(self)
-        self.haadf_canvas.cursor_released_signal.connect(self.update_cbed_upon_cursor_release)
+        self.haadf_canvas.cursor_released_signal.connect(lambda x, y: self.update_cbed_upon_cursor_release(x,y))
         self.left_layout.addWidget(self.haadf_canvas)
 
         self.cbed_position_label = QLabel(f"CBED Position: {self.data_model.cbed_position}")
@@ -201,6 +201,21 @@ class rapid_cbed_gui(QWidget):
         #self.cbed_canvas.im = None
         self.cbed_canvas.ax.set_title("CBED Image")
 
+        self.cbed_histogram_canvas = SaveableFigureCanvas(Figure(figsize=(10, 10)))
+        self.right_layout.addWidget(self.cbed_histogram_canvas)
+        self.cbed_histogram_canvas.ax = self.cbed_histogram_canvas.figure.add_subplot(111)
+        self.cbed_histogram_canvas.ax.set_title("CBED Histogram")
+
+        self.cbed_range_selector = RangeSelector_new(parent=self, min = 0, max = 255)
+        self.right_layout.addWidget(self.cbed_range_selector)
+
+        self.cbed_lower_lim = self.cbed_range_selector.lower_spin.value()
+        self.cbed_upper_lim = self.cbed_range_selector.upper_spin.value()
+
+         
+                                                          
+        
+
         self.slider_layout = QHBoxLayout()
         self.right_layout.addLayout(self.slider_layout)
         self.cbed_slider = QSlider(Qt.Orientation.Horizontal)
@@ -211,6 +226,11 @@ class rapid_cbed_gui(QWidget):
         self.slider_layout.addWidget(self.cbed_slider)
         self.slider_label = QLabel(f"{self.cbed_slider.value()+1} / {len(self.data_model.images)}")
         self.slider_layout.addWidget(self.slider_label)
+
+        self.cbed_range_selector.lower_spin.valueChanged.connect(lambda val: setattr(self, 'cbed_lower_lim', val))
+        self.cbed_range_selector.lower_spin.valueChanged.connect(lambda: self.renormalize_cbed_image())
+        self.cbed_range_selector.upper_spin.valueChanged.connect(lambda val: setattr(self, 'cbed_upper_lim', val))
+        self.cbed_range_selector.upper_spin.valueChanged.connect(lambda: self.renormalize_cbed_image()) 
 
         self.cbed_metadata_label = QLabel("")
         self.right_layout.addWidget(self.cbed_metadata_label)
@@ -253,6 +273,7 @@ class rapid_cbed_gui(QWidget):
             self.data_model.images = cbed
             self.cbed_slider.setMaximum(len(self.data_model.images) - 1)
             self.cbed_slider.setValue(0)
+            self.cbed_range_selector.reset_min_max(np.iinfo(self.data_model.images.dtype).min, np.iinfo(self.data_model.images.dtype).max)
             self.update_cbed_image(0)
 
             if self.data_model.curr_cbed_dict is not None:
@@ -263,18 +284,34 @@ class rapid_cbed_gui(QWidget):
     def update_cbed_image(self, index):
         if index < 0 or index >= len(self.data_model.images):
             return
-        if not hasattr(self.cbed_canvas, 'im') or self.cbed_canvas.im is None:
-            self.cbed_canvas.im = self.cbed_canvas.ax.imshow(contrast_stretch(self.data_model.images[index], 2, 99), vmin=0, vmax=1, cmap='gray')
-        else:
-            print('cbed updated')
-            #self.cbed_canvas.ax.imshow(contrast_stretch(self.data_model.images[index], 2, 99), vmin=0, vmax=1, cmap='gray')
-            self.cbed_canvas.im.set_data(contrast_stretch(self.data_model.images[index], 2, 99)) 
-            self.cbed_canvas.figure.canvas.draw_idle()
-            
-        #self.cbed_canvas.ax.imshow(contrast_stretch(self.data_model.images[index], 2, 99), cmap='gray')
-        self.cbed_canvas.draw_idle()
-
+        self.cbed_histogram_canvas.ax.clear()
+        if hasattr(self, 'vline0'):
+            del self.vline0
+            del self.vline1
+        self.cbed_histogram_canvas.ax.hist(self.data_model.images[index].ravel(), bins=100, color='blue', alpha=0.7, log=True)
+        
+        self.renormalize_cbed_image()
         self.slider_label.setText(f"{index + 1} / {len(self.data_model.images)}")
+    
+    def renormalize_cbed_image(self):
+        if hasattr(self, 'vline0'):
+            self.vline0.set_xdata([self.cbed_range_selector.lower_spin.value(), self.cbed_range_selector.lower_spin.value()])
+            self.vline1.set_xdata([self.cbed_range_selector.upper_spin.value(), self.cbed_range_selector.upper_spin.value()])
+        else:
+            self.vline0 = self.cbed_histogram_canvas.ax.axvline(self.cbed_range_selector.lower_spin.value(), color='red', linestyle='--', label=f'Lower limit')
+            self.vline1 = self.cbed_histogram_canvas.ax.axvline(self.cbed_range_selector.upper_spin.value(), color='green', linestyle='--', label=f'Upper limit')
+        if hasattr(self.cbed_canvas, 'im') and self.cbed_canvas.im is not None:
+            print('updating cbed image with new contrast stretch')
+            self.cbed_canvas.im.set_data(contrast_stretch(self.data_model.images[self.cbed_slider.value()], self.cbed_range_selector.lower_spin.value(), self.cbed_range_selector.upper_spin.value(), limits_value_type='absolute'))
+        else:
+            self.cbed_canvas.ax.clear()
+            self.cbed_canvas.im = self.cbed_canvas.ax.imshow(contrast_stretch(self.data_model.images[self.cbed_slider.value()], self.cbed_range_selector.lower_spin.value(), self.cbed_range_selector.upper_spin.value(), limits_value_type='absolute'), cmap='gray')
+        self.cbed_canvas.im.autoscale()
+        self.cbed_canvas.ax.relim()
+        self.cbed_canvas.ax.autoscale_view()
+        self.cbed_canvas.draw_idle()
+        self.cbed_histogram_canvas.draw_idle()
+        
 
     def update_cbed_upon_cursor_release(self, x, y):
         self._update_cbed_position()
@@ -479,8 +516,10 @@ class rapid_cbed_gui(QWidget):
             print("Starting CBED acquisition...")
             try:
                 self.data_model.acquire_cbed()
+                self.parent.cbed_range_selector.reset_min_max(np.iinfo(self.data_model.images.dtype).min, np.iinfo(self.data_model.images.dtype).max)
                 self.parent.cbed_slider.setMaximum(len(self.data_model.images) - 1)
                 self.parent.cbed_slider.setValue(0)
+
                 self.parent.update_cbed_image(0)  # Update the first image
 
                 if self.data_model.curr_cbed_dict is not None:
