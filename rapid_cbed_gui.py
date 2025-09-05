@@ -436,6 +436,16 @@ class rapid_cbed_gui(QWidget):
             self.vline = self.ax.axvline(x=self.curr_x, color='red', linestyle='--')
             self.hline = self.ax.axhline(y=self.curr_y, color='red', linestyle='--')
             self.draw_idle()
+            # temporary ugly fix
+            self.parent.haadf_histogram_canvas.ax.clear()
+            if hasattr(self.parent, 'vline_haadf0'):
+                del self.parent.vline_haadf0
+                del self.parent.vline_haadf1
+            self.parent.haadf_histogram_canvas.ax.hist(self.parent.data_model.haadf.ravel(), bins=100, color='blue', alpha=0.7, log=False)
+            self.parent.haadf_histogram_canvas.ax.relim()
+            self.parent.haadf_histogram_canvas.ax.autoscale_view()
+            
+            self.parent.renormalize_haadf_image()
             #self.parent._update_cbed_position()
 
 
