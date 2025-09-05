@@ -150,6 +150,24 @@ class rapid_cbed_gui(QWidget):
         self.haadf_canvas.cursor_released_signal.connect(lambda x, y: self.update_cbed_upon_cursor_release(x,y))
         self.left_layout.addWidget(self.haadf_canvas)
 
+        self.haadf_histogram_label = QLabel("HAADF Histogram - range selector in percentiles.")
+        self.left_layout.addWidget(self.haadf_histogram_label)
+
+        self.haadf_histogram_canvas = SaveableFigureCanvas(Figure(figsize=(10, 10)))
+        self.left_layout.addWidget(self.haadf_histogram_canvas)
+        self.haadf_histogram_canvas.ax = self.haadf_histogram_canvas.figure.add_subplot(111)
+        self.haadf_histogram_canvas.ax.set_title("HAADF Histogram")
+
+        
+
+
+
+        self.haadf_range_selector = RangeSelector_new(parent=self, min = 0, max = 100)
+        self.left_layout.addWidget(self.haadf_range_selector)
+
+        self.haadf_range_selector.lower_spin.valueChanged.connect(lambda: self.renormalize_haadf_image())
+        self.haadf_range_selector.upper_spin.valueChanged.connect(lambda: self.renormalize_haadf_image())
+
         self.cbed_position_label = QLabel(f"CBED Position: {self.data_model.cbed_position}")
         self.left_layout.addWidget(self.cbed_position_label)
 
@@ -199,7 +217,10 @@ class rapid_cbed_gui(QWidget):
         self.right_layout.addWidget(self.cbed_canvas)
         self.cbed_canvas.ax = self.cbed_canvas.figure.add_subplot(111)
         #self.cbed_canvas.im = None
-        self.cbed_canvas.ax.set_title("CBED Image")
+        self.cbed_canvas.ax.set_title("CBED Image") 
+
+        self.cbed_histogram_label = QLabel("CBED Histogram - range selector in absolute counts.")
+        self.right_layout.addWidget(self.cbed_histogram_label)
 
         self.cbed_histogram_canvas = SaveableFigureCanvas(Figure(figsize=(10, 10)))
         self.right_layout.addWidget(self.cbed_histogram_canvas)
@@ -260,7 +281,19 @@ class rapid_cbed_gui(QWidget):
             with open(new_path, 'rb') as f:
                 haadf = pickle.load(f)['data']
             self.data_model.haadf = haadf
+            #self.haadf_range_selector.reset_min_max(np.iinfo(self.data_model.haadf.dtype).min, np.iinfo(self.data_model.haadf.dtype).max)
             self.haadf_canvas.redraw()
+            self.haadf_histogram_canvas.ax.clear()
+            if hasattr(self, 'vline_haadf0'):
+                del self.vline_haadf0
+                del self.vline_haadf1
+            self.haadf_histogram_canvas.ax.hist(self.data_model.haadf.ravel(), bins=100, color='blue', alpha=0.7, log=False)
+            self.haadf_histogram_canvas.ax.relim()
+            self.haadf_histogram_canvas.ax.autoscale_view()
+
+            self.haadf_histogram_canvas.draw()
+            self.renormalize_haadf_image()
+
             if self.data_model.curr_haadf_dict is not None:
                 self.haadf_metadata_label.setText(f"{self.data_model.curr_haadf_dict['name']}")
 
@@ -312,6 +345,30 @@ class rapid_cbed_gui(QWidget):
         self.cbed_canvas.draw_idle()
         self.cbed_histogram_canvas.draw_idle()
         
+    def renormalize_haadf_image(self):
+        
+        if hasattr(self, 'vline_haadf0'):
+            self.vline_haadf0.set_xdata([np.percentile(self.data_model.haadf,self.haadf_range_selector.lower_spin.value()), np.percentile(self.data_model.haadf,self.haadf_range_selector.lower_spin.value())])
+            self.vline_haadf1.set_xdata([np.percentile(self.data_model.haadf,self.haadf_range_selector.upper_spin.value()), np.percentile(self.data_model.haadf,self.haadf_range_selector.upper_spin.value())])
+            #self.vline_haadf1.set_xdata([self.haadf_range_selector.upper_spin.value(), self.haadf_range_selector.upper_spin.value()])
+        else:
+            self.vline_haadf0 = self.haadf_histogram_canvas.ax.axvline(np.percentile(self.data_model.haadf,self.haadf_range_selector.lower_spin.value()), color='red', linestyle='--', label=f'Lower limit')
+            self.vline_haadf1 = self.haadf_histogram_canvas.ax.axvline(np.percentile(self.data_model.haadf,self.haadf_range_selector.upper_spin.value()), color='green', linestyle='--', label=f'Upper limit')
+        if hasattr(self.haadf_canvas, 'im') and self.haadf_canvas.im is not None:
+            print('updating haadf image with new contrast stretch')
+            self.haadf_canvas.im.set_data(contrast_stretch(self.data_model.haadf, self.haadf_range_selector.lower_spin.value(), self.haadf_range_selector.upper_spin.value(), limits_value_type='percentile'))
+        else:
+            self.haadf_canvas.ax.clear()
+            self.haadf_canvas.im = self.haadf_canvas.ax.imshow(contrast_stretch(self.data_model.haadf, self.haadf_range_selector.lower_spin.value(), self.haadf_range_selector.upper_spin.value(), limits_value_type='percentile'), cmap='gray')
+        self.haadf_canvas.im.autoscale()
+        self.haadf_canvas.ax.relim()
+        self.haadf_canvas.ax.autoscale_view()
+        self.haadf_canvas.draw_idle()
+
+        self.haadf_histogram_canvas.ax.relim()
+        self.haadf_histogram_canvas.ax.autoscale_view()
+        self.haadf_histogram_canvas.draw_idle()
+
 
     def update_cbed_upon_cursor_release(self, x, y):
         self._update_cbed_position()
@@ -462,6 +519,18 @@ class rapid_cbed_gui(QWidget):
 #        self.haadf_acquisition.error.connect(lambda error_msg: print(f"HAADF acquisition error: {error_msg}"))
 
         self.haadf_acquisition.run()
+
+        #self.haadf_range_selector.reset_min_max(np.iinfo(self.data_model.haadf.dtype).min, np.iinfo(self.data_model.haadf.dtype).max)
+        self.haadf_histogram_canvas.ax.clear()
+        if hasattr(self, 'vline_haadf0'):
+            del self.vline_haadf0
+            del self.vline_haadf1
+        self.haadf_histogram_canvas.ax.hist(self.data_model.haadf.ravel(), bins=100, color='blue', alpha=0.7, log=False)
+        self.haadf_histogram_canvas.ax.relim()
+        self.haadf_histogram_canvas.ax.autoscale_view()
+        self.haadf_histogram_canvas.draw_idle()
+        self.renormalize_haadf_image()
+        
 
         #print("Starting HAADF acquisition in a separate thread...")
         #self.haadf_thread.start()
