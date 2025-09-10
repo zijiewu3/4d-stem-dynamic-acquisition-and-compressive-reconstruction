@@ -34,6 +34,7 @@ from gui_util import *
 from PyQt6.QtGui import QIntValidator, QDoubleValidator
 
 from rapid_cbed import rapid_cbed
+from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
 
 
 
@@ -218,6 +219,9 @@ class rapid_cbed_gui(QWidget):
         self.cbed_canvas.ax = self.cbed_canvas.figure.add_subplot(111)
         #self.cbed_canvas.im = None
         self.cbed_canvas.ax.set_title("CBED Image") 
+
+        self.cbed_canvas_toolbar = NavigationToolbar(self.cbed_canvas, self)
+        self.right_layout.addWidget(self.cbed_canvas_toolbar)
 
         self.cbed_histogram_label = QLabel("CBED Histogram - range selector in absolute counts.")
         self.right_layout.addWidget(self.cbed_histogram_label)

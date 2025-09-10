@@ -23,6 +23,8 @@ class combined_dynamic_sampling_fast_cbed(QWidget):
         self.RapidCbedGUI.left_layout.addWidget(self.sync_haadf_button)
         self.sync_haadf_button.clicked.connect(self.sync_sparse_cbed)
 
+        
+
     def sync_sparse_cbed(self):
         print('syncing sparse cbed from dynamic sampling to fast cbed...')
         #to_be_synced = self.sparse_gui.cbed_tab.canvas.fig
@@ -51,7 +53,20 @@ class combined_dynamic_sampling_fast_cbed(QWidget):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    _all = combined_dynamic_sampling_fast_cbed()
+    sparse = dynamic_acquisition()
+    sparse.haadf_exposure_time = 1e-5
+    sparse.cbed_exposure_time = 5e-4
+    sparse.haadf_FOV = [512, 512]
+    sparse.make_convenient_dataset = True
+    sparse.crop_detector = [158, 482, 538, 862]  #for 512
+    sparse.rescale_detector = [256, 256]
+    sparse.initial_step = 8
+    sparse.take_HAADF = True
+    sparse.BF_range = [0,10]
+    sparse.experiment_type = 'experiments'
+    sparse.ADF_range = [20, 2000]
+    _all = combined_dynamic_sampling_fast_cbed(sparse=sparse)
+    
     
     _all.sparse_gui.show()
     sys.exit(app.exec())
