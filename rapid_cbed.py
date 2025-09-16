@@ -232,6 +232,7 @@ class rapid_cbed:
             'wait_time': self.cbed_wait,
             "timestamp": grab_time(format='readable'),
             "type": 'CBED',
+            "haadf": self.haadf,
             "name": f"{len(self.data_files)}_CBED_{grab_time(format='timestamp')}",
         }
 
@@ -275,6 +276,8 @@ class rapid_cbed:
             self.curr_haadf_dict = data
         # remove the data entry from the dictionary to save memory
         self.data_files[data['name']].pop('data', None)  # Remove the 'data' key to save memory
+        if data['type'] == 'CBED':
+            self.data_files[data['name']].pop('haadf', None)  # Remove the 'haadf' key to save memory
         self.data_files[data['name']]['path'] = str(file_path)  # Store the file path instead
         print(f"Data saved to {file_path}")
 

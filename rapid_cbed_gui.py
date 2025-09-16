@@ -310,7 +310,7 @@ class rapid_cbed_gui(QWidget):
             self.data_model.images = cbed
             self.cbed_slider.setMaximum(len(self.data_model.images) - 1)
             self.cbed_slider.setValue(0)
-            self.cbed_range_selector.reset_min_max(np.iinfo(self.data_model.images.dtype).min, np.iinfo(self.data_model.images.dtype).max)
+            self.cbed_range_selector.reset_min_max(np.iinfo(self.data_model.images.dtype).min, int(np.iinfo(self.data_model.images.dtype).max/10))
             self.update_cbed_image(0)
 
             if self.data_model.curr_cbed_dict is not None:
@@ -599,7 +599,7 @@ class rapid_cbed_gui(QWidget):
             print("Starting CBED acquisition...")
             try:
                 self.data_model.acquire_cbed()
-                self.parent.cbed_range_selector.reset_min_max(np.iinfo(self.data_model.images.dtype).min, np.iinfo(self.data_model.images.dtype).max)
+                self.parent.cbed_range_selector.reset_min_max(np.iinfo(self.data_model.images.dtype).min, int(np.iinfo(self.data_model.images.dtype).max/10))
                 self.parent.cbed_slider.setMaximum(len(self.data_model.images) - 1)
                 self.parent.cbed_slider.setValue(0)
 

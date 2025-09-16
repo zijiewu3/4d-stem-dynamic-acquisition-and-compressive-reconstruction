@@ -46,6 +46,35 @@ class sparse_sampling_gui(QWidget):
         self.cbed_norm_upper = 99
         
         main_layout = QVBoxLayout()
+        self.status_labels_layout = QHBoxLayout()
+        main_layout.addLayout(self.status_labels_layout)
+
+        self.acquiring_label = QLabel("Acquiring data: No")
+        self.acquiring_label.setStyleSheet("color: blue; font-weight: bold;")
+        self.status_labels_layout.addWidget(self.acquiring_label)
+
+  
+
+        self.training_label = QLabel("Training backend: No")
+        self.training_label.setStyleSheet("color: blue; font-weight: bold;")
+        self.status_labels_layout.addWidget(self.training_label)
+
+        self.blanking = QPushButton("Blanking: No")
+        self.blanking.setStyleSheet("color: blue; font-weight: bold;")
+        self.blanking.setCheckable(True)
+        self.blanking.setChecked(False)
+        self.blanking.clicked.connect(self.toggle_blanking)
+        self.status_labels_layout.addWidget(self.blanking)
+
+        self.blanker_voltage = 3.0
+        self.blank_voltage_QLineEdit = QLineEdit(str(self.blanker_voltage))
+        self.blank_voltage_QLineEdit.setFixedWidth(50)
+
+        self.blank_voltage_QLineEdit.textChanged.connect(
+            self.update_blank_voltage
+        )
+        self.status_labels_layout.addWidget(self.blank_voltage_QLineEdit)
+
         main_layout.addWidget(self.tabs)
         self.setLayout(main_layout)
 
@@ -73,8 +102,73 @@ class sparse_sampling_gui(QWidget):
         self.tabs.addTab(self.monitor_tab, "Live Monitoring")
 
         self.check_blanker_loop = QTimer(self)
-        self.check_blanker_loop.timeout.connect(self.control_tab.check_blanker_voltage)
+        self.check_blanker_loop.timeout.connect(self.check_blanker_voltage)
         self.check_blanker_loop.start(250)  # Check every 0.25 second
+    
+    def toggle_blanking(self):
+        """
+        Toggle the blanking state and update the button text accordingly.
+        """
+        if self.data_model.experiment_type == 'synth':
+            print("Blanking is not available for synthetic experiments.")
+            return
+        from FPGA_utils import blank_beam, unblank_beam
+        if self.blanking.isChecked():
+            blank_beam(self.blanker_voltage)
+            
+        else:
+            unblank_beam()
+            
+        self.check_blanker_voltage()  # Update the button text based on the current voltage
+
+    def update_blank_voltage(self, text):
+        """
+        Update the blank voltage based on the text input.
+        This method is called when the blank voltage QLineEdit text changes.
+        """
+        try:
+            self.blanker_voltage = float(text)
+            if self.blanker_voltage < 0:
+                print("Blank voltage cannot be negative. Setting to 3.")
+                self.blanker_voltage = 3.0
+                self.blank_voltage_QLineEdit.setText(str(self.blanker_voltage))
+                return
+            
+            print(f"Blank voltage set to: {self.blanker_voltage} V")
+        except ValueError:
+            print("Invalid blank voltage value. Please enter a valid number.")
+
+    def check_blanker_voltage(self):
+        if self.data_model.experiment_type == 'synth':
+            return
+        try:
+            current_voltage = read_blanker_voltage()
+        except Exception as e:
+            return
+        if current_voltage < self.blanker_voltage/2:
+            self.blanking.setChecked(False)
+            self.blanking.setText("Blanking: No")
+            self.blanking.setStyleSheet("color: blue; font-weight: bold;")
+        else:
+            self.blanking.setChecked(True)
+            self.blanking.setText("Blanking: Yes")
+            self.blanking.setStyleSheet("color: green; font-weight: bold;")
+
+
+
+
+    def switch_label_to_yes(self, label):
+        current_string = label.text()
+        current_string = current_string.replace("No", "Yes")
+        label.setText(current_string)
+        label.setStyleSheet("color: green; font-weight: bold;")
+        print(f"Label switched to: {current_string}")
+
+    def switch_label_to_no(self, label):
+        current_string = label.text()
+        current_string = current_string.replace("Yes", "No")
+        label.setText(current_string)
+        label.setStyleSheet("color: blue; font-weight: bold;")
 
     
     
@@ -120,7 +214,7 @@ class sparse_sampling_gui(QWidget):
             print('Starting live experiment...')
             import time
             try:
-                self.parent.control_tab.blanking.setChecked(True)
+                self.parent.blanking.setChecked(True)
                 sparse = self.data_model
                 sparse.begin_experiment()
                 
@@ -134,8 +228,8 @@ class sparse_sampling_gui(QWidget):
                     print('time to make position list:', (time.time() - st)*1000, 'milliseconds')
                     st = time.time()
 
-                    sparse.acquire_data(pos_list, blanker_voltage = self.parent.control_tab.blanker_voltage) # get data for present step size
-                    self.parent.control_tab.blanking.setChecked(True)
+                    sparse.acquire_data(pos_list, blanker_voltage = self.parent.blanker_voltage) # get data for present step size
+                    self.parent.blanking.setChecked(True)
                     print('time to acquire data:', (time.time() - st)*1000, 'milliseconds')
                     st = time.time()
                     if sparse.spectral_type == 'cbed':
@@ -187,7 +281,7 @@ class sparse_sampling_gui(QWidget):
                     sparse.current_step = int(sparse.current_step/2)
                     self.iteration_finished.emit(sparse.current_step)
                 if sparse.take_nonsparse:
-                    sparse.take_full_dataset(sparse.FOV[0], blanker_voltage = self.parent.control_tab.blanker_voltage)
+                    sparse.take_full_dataset(sparse.FOV[0], blanker_voltage = self.parent.blanker_voltage)
                 
                 print('experiment finished')
                 self.finished.emit()
@@ -210,7 +304,7 @@ class sparse_sampling_gui(QWidget):
 
         self.experiment.moveToThread(self.acquisition_thread)
         self.acquisition_thread.started.connect(lambda: QTimer.singleShot(0, self.experiment.run))
-        self.acquisition_thread.started.connect(lambda: self.control_tab.switch_label_to_yes(self.control_tab.acquiring_label))
+        self.acquisition_thread.started.connect(lambda: self.switch_label_to_yes(self.acquiring_label))
 
         
         self.experiment.iteration_finished.connect(lambda x: self.iteration_update(x))
@@ -219,7 +313,7 @@ class sparse_sampling_gui(QWidget):
         self.experiment.finished.connect(self.acquisition_thread.quit)
         self.acquisition_thread.finished.connect(self.experiment.deleteLater)
         self.acquisition_thread.finished.connect(self.acquisition_thread.deleteLater)
-        self.acquisition_thread.finished.connect(lambda: self.control_tab.switch_label_to_no(self.control_tab.acquiring_label))
+        self.acquisition_thread.finished.connect(lambda: self.switch_label_to_no(self.acquiring_label))
 
         # Start the experiment in a new thread
         print('spawnig acquisition thread...')
@@ -238,12 +332,12 @@ class sparse_sampling_gui(QWidget):
         self.backend.moveToThread(self.backend_thread)
         
         self.backend_thread.started.connect(lambda: QTimer.singleShot(0, self.backend.run))
-        self.backend_thread.started.connect(lambda: self.control_tab.switch_label_to_yes(self.control_tab.training_label))
+        self.backend_thread.started.connect(lambda: self.switch_label_to_yes(self.training_label))
         self.backend.error.connect(lambda msg: print(f"Error: {msg}"))
         self.backend.finished.connect(self.backend_thread.quit)
         self.backend_thread.finished.connect(self.backend.deleteLater)
         self.backend_thread.finished.connect(self.backend_thread.deleteLater)
-        self.backend_thread.finished.connect(lambda: self.control_tab.switch_label_to_no(self.control_tab.training_label))
+        self.backend_thread.finished.connect(lambda: self.switch_label_to_no(self.training_label))
 
         # Start the backend training in a new thread
         print('starting backend training...')
@@ -466,6 +560,7 @@ class sparse_sampling_gui(QWidget):
 
 
 class LiveMonitor(QWidget):
+    from gui_util import RangeSelector_new
     
     def __init__(self, parent):
         super().__init__(parent)
@@ -479,9 +574,15 @@ class LiveMonitor(QWidget):
 
         self.layout.addWidget(self.start_button)
 
+        self.cbed_range_selector = self.RangeSelector_new(self, 0 , 255)
+        self.layout.addWidget(self.cbed_range_selector)
+
         self.figure = plt.figure(figsize=(10, 6))
         self.ax = self.figure.add_subplot(111)
-        self.plot_obj = self.ax.imshow(np.zeros((512, 1028)), cmap=plt.get_cmap('gray'), animated=True)
+        self.plot_obj = self.ax.imshow(np.zeros((512, 1028)), cmap=plt.get_cmap('gray'), 
+                                       vmin = self.cbed_range_selector.lower_spin.value(),
+                                       vmax = self.cbed_range_selector.upper_spin.value(),
+                                       animated=True)
 
         self.figure_canvas = SaveableFigureCanvas(self.figure, parent=self)
         self.layout.addWidget(self.figure_canvas)
@@ -564,6 +665,7 @@ class LiveMonitor(QWidget):
                 img = Image.open(BytesIO(image.content))
                 img_array = np.array(img)
                 self.images[0] = img_array
+                self.cbed_range_selector.reset_min_max(img_array.min(), int(img_array.max()/10))
                 
             except Exception as e:
                 print('Error fetching image:', e)
@@ -577,8 +679,10 @@ class LiveMonitor(QWidget):
         This method is called periodically to refresh the displayed image.
         """
         if self.images[0] is not None:
-            self.plot_obj.set_data(self.images[0][:,::-1])
-            self.plot_obj.autoscale()
+            self.plot_obj.set_data(self.images[0][:,::])
+            self.plot_obj.set_clim(vmin = self.cbed_range_selector.lower_spin.value(),
+                                   vmax = self.cbed_range_selector.upper_spin.value())
+            #self.plot_obj.autoscale()
             self.figure.canvas.draw_idle()
 
     def closeEvent(self, a0):
@@ -597,35 +701,7 @@ class control_panel(QWidget):
         self.data_model = self.parent.data_model
         layout = QVBoxLayout()
 
-        self.status_labels_layout = QHBoxLayout()
-        layout.addLayout(self.status_labels_layout)
-
-        self.acquiring_label = QLabel("Acquiring data: No")
-        self.acquiring_label.setStyleSheet("color: blue; font-weight: bold;")
-        self.status_labels_layout.addWidget(self.acquiring_label)
-
-  
-
-        self.training_label = QLabel("Training backend: No")
-        self.training_label.setStyleSheet("color: blue; font-weight: bold;")
-        self.status_labels_layout.addWidget(self.training_label)
-
-        self.blanking = QPushButton("Blanking: No")
-        self.blanking.setStyleSheet("color: blue; font-weight: bold;")
-        self.blanking.setCheckable(True)
-        self.blanking.setChecked(False)
-        self.blanking.clicked.connect(self.toggle_blanking)
-        self.status_labels_layout.addWidget(self.blanking)
-
-        self.blanker_voltage = 3.0
-        self.blank_voltage_QLineEdit = QLineEdit(str(self.blanker_voltage))
-        self.blank_voltage_QLineEdit.setFixedWidth(50)
-
-        self.blank_voltage_QLineEdit.textChanged.connect(
-            self.update_blank_voltage
-        )
-        self.status_labels_layout.addWidget(self.blank_voltage_QLineEdit)
-
+        
         #self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         
         # Add control elements here, e.g., buttons, sliders, etc.
@@ -658,70 +734,7 @@ class control_panel(QWidget):
         layout.addWidget(debug_button)
         self.setLayout(layout)
     
-    def toggle_blanking(self):
-        """
-        Toggle the blanking state and update the button text accordingly.
-        """
-        if self.parent.data_model.experiment_type == 'synth':
-            print("Blanking is not available for synthetic experiments.")
-            return
-        from FPGA_utils import blank_beam, unblank_beam
-        if self.blanking.isChecked():
-            blank_beam(self.blanker_voltage)
-            
-        else:
-            unblank_beam()
-            
-        self.check_blanker_voltage()  # Update the button text based on the current voltage
-
-    def update_blank_voltage(self, text):
-        """
-        Update the blank voltage based on the text input.
-        This method is called when the blank voltage QLineEdit text changes.
-        """
-        try:
-            self.blanker_voltage = float(text)
-            if self.blanker_voltage < 0:
-                print("Blank voltage cannot be negative. Setting to 3.")
-                self.blanker_voltage = 3.0
-                self.blank_voltage_QLineEdit.setText(str(self.blanker_voltage))
-                return
-            
-            print(f"Blank voltage set to: {self.blanker_voltage} V")
-        except ValueError:
-            print("Invalid blank voltage value. Please enter a valid number.")
-
-    def check_blanker_voltage(self):
-        if self.parent.data_model.experiment_type == 'synth':
-            return
-        try:
-            current_voltage = read_blanker_voltage()
-        except Exception as e:
-            return
-        if current_voltage < self.blanker_voltage/2:
-            self.blanking.setChecked(False)
-            self.blanking.setText("Blanking: No")
-            self.blanking.setStyleSheet("color: blue; font-weight: bold;")
-        else:
-            self.blanking.setChecked(True)
-            self.blanking.setText("Blanking: Yes")
-            self.blanking.setStyleSheet("color: green; font-weight: bold;")
-
-
-
-
-    def switch_label_to_yes(self, label):
-        current_string = label.text()
-        current_string = current_string.replace("No", "Yes")
-        label.setText(current_string)
-        label.setStyleSheet("color: green; font-weight: bold;")
-        print(f"Label switched to: {current_string}")
-
-    def switch_label_to_no(self, label):
-        current_string = label.text()
-        current_string = current_string.replace("Yes", "No")
-        label.setText(current_string)
-        label.setStyleSheet("color: blue; font-weight: bold;")
+    
 
     def render_control_grid(self):
         self.data_model = self.parent.data_model

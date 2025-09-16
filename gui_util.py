@@ -100,8 +100,11 @@ class RangeSelector_new(QWidget):
     def reset_min_max(self, min, max):
         self.lower_spin.setRange(min, max-1)
         self.upper_spin.setRange(min+1, max)
-        self.lower_spin.setValue(min)
-        self.upper_spin.setValue(max)
+        if self.lower_spin.value() < min:
+            self.lower_spin.setValue(min)
+
+        if self.upper_spin.value() > max:
+            self.upper_spin.setValue(max)
 
 
 def contrast_stretch(series,p1,p2, limits_value_type = 'percentile'):
