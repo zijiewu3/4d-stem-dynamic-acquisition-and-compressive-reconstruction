@@ -129,8 +129,8 @@ class sparse_sampling_gui(QWidget):
         try:
             self.blanker_voltage = float(text)
             if self.blanker_voltage < 0:
-                print("Blank voltage cannot be negative. Setting to 3.")
-                self.blanker_voltage = 3.0
+                print("Blank voltage cannot be negative. Setting to 4.")
+                self.blanker_voltage = 4.0
                 self.blank_voltage_QLineEdit.setText(str(self.blanker_voltage))
                 return
             

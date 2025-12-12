@@ -120,6 +120,7 @@ def contrast_stretch(series,p1,p2, limits_value_type = 'percentile'):
 
   elif limits_value_type == 'percentile':
     transformed = np.array([exposure.rescale_intensity(im, (np.percentile(im,p1), np.percentile(im,p2))) for im in series_reshaped])
+    print(transformed.min(), transformed.max())
   return transformed.reshape(series.shape)
 
 def clear_layout(layout):

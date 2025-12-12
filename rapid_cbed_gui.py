@@ -63,6 +63,9 @@ class rapid_cbed_gui(QWidget):
         self.file_list_layout.addWidget(self.file_list_widget)
         self.file_list_widget.itemDoubleClicked.connect(lambda: self.load_data_file(self.file_list_widget.currentItem()))
 
+        self.crop_detector = []
+        self.rescale_detector = []
+
 
 
 
@@ -209,16 +212,30 @@ class rapid_cbed_gui(QWidget):
         self.update_cbed_control_button.clicked.connect(self.cbed_controls.update_all)
         self.right_layout.addWidget(self.update_cbed_control_button)
 
+        self.wait_time_warning_label = QLabel("Currently, wait time has to be at least 15 per cent of exposure time")
+        self.right_layout.addWidget(self.wait_time_warning_label)
 
         self.cbed_button = QPushButton("Acquire CBED")
         self.cbed_button.clicked.connect(self.acquire_cbed)
         self.right_layout.addWidget(self.cbed_button)
 
+        self.cbed_canvases_layout = QHBoxLayout()
+        self.right_layout.addLayout(self.cbed_canvases_layout)
+
         self.cbed_canvas = SaveableFigureCanvas(Figure(figsize=(10, 10)))
-        self.right_layout.addWidget(self.cbed_canvas)
+        self.cbed_canvases_layout.addWidget(self.cbed_canvas)
         self.cbed_canvas.ax = self.cbed_canvas.figure.add_subplot(111)
         #self.cbed_canvas.im = None
         self.cbed_canvas.ax.set_title("CBED Image") 
+
+        self.cbed_nmf_canvas = SaveableFigureCanvas(Figure(figsize=(10, 10)))
+        self.cbed_canvases_layout.addWidget(self.cbed_nmf_canvas)
+        self.cbed_nmf_canvas.ax = self.cbed_nmf_canvas.figure.add_subplot(111)
+        self.cbed_nmf_canvas.ax.set_title("CBED NMF Components")
+
+        self.cbed_nmf_model = None
+
+        
 
         self.cbed_canvas_toolbar = NavigationToolbar(self.cbed_canvas, self)
         self.right_layout.addWidget(self.cbed_canvas_toolbar)
@@ -226,10 +243,20 @@ class rapid_cbed_gui(QWidget):
         self.cbed_histogram_label = QLabel("CBED Histogram - range selector in absolute counts.")
         self.right_layout.addWidget(self.cbed_histogram_label)
 
+
+        self.auxiliary_canvases_layout = QHBoxLayout()
+        self.right_layout.addLayout(self.auxiliary_canvases_layout)
         self.cbed_histogram_canvas = SaveableFigureCanvas(Figure(figsize=(10, 10)))
-        self.right_layout.addWidget(self.cbed_histogram_canvas)
+        self.auxiliary_canvases_layout.addWidget(self.cbed_histogram_canvas)
         self.cbed_histogram_canvas.ax = self.cbed_histogram_canvas.figure.add_subplot(111)
         self.cbed_histogram_canvas.ax.set_title("CBED Histogram")
+
+
+        self.nmf_figure, self.nmf_axes = plt.subplots(figsize=(10,10))
+        self.nmf_components_canvas = SaveableFigureCanvas(self.nmf_figure)
+        self.auxiliary_canvases_layout.addWidget(self.nmf_components_canvas)
+        #self.nmf_components_canvas.ax = self.nmf_components_canvas.figure.add_subplot(111)
+        #self.nmf_components_canvas.ax.set_title("NMF Components")
 
         self.cbed_range_selector = RangeSelector_new(parent=self, min = 0, max = 255)
         self.right_layout.addWidget(self.cbed_range_selector)
@@ -379,6 +406,11 @@ class rapid_cbed_gui(QWidget):
 
     def _update_cbed_position(self):
         self.cbed_position_label.setText(f"CBED Position: {self.data_model.cbed_position}")
+
+   
+
+
+
     class MapWithCursor(SaveableFigureCanvas):
         cursor_released_signal = pyqtSignal(int, int)  # Signal to emit when cursor is released
         def __init__(self, parent):
@@ -400,6 +432,9 @@ class rapid_cbed_gui(QWidget):
             self.mpl_connect('button_press_event', self.on_press)
             self.mpl_connect('button_release_event', self.on_release)
             self.mpl_connect('motion_notify_event', self.on_motion)
+
+
+
 
         def redraw(self):
             self.data_model = self.parent.data_model
@@ -650,8 +685,8 @@ class rapid_cbed_gui(QWidget):
         try:
             self.data_model.blanker_voltage = float(text)
             if self.data_model.blanker_voltage < 0:
-                print("Blank voltage cannot be negative. Setting to 3.")
-                self.data_model.blanker_voltage = 3.0
+                print("Blank voltage cannot be negative. Setting to 4.")
+                self.data_model.blanker_voltage = 4.0
                 self.blank_voltage_QLineEdit.setText(str(self.data_model.blanker_voltage))
                 return
             

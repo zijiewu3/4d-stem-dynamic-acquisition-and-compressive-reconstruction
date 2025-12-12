@@ -113,6 +113,7 @@ class rapid_cbed:
         print('nimages', response)
 
         exposure_time = self.cbed_exposure
+        wait_time = self.cbed_wait
         if exposure_time < 2e-4:
             frame_time = 2.5e-4
         else:
