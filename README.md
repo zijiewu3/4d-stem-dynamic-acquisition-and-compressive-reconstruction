@@ -59,7 +59,8 @@ python examples/run_live_tracker.py
 
 Large experimental results are distributed separately from this repository.
 For example, after downloading
-`test_sparse_220250510_WO3_streamingexample_sparse.pkl` from its data source,
+[`test_sparse_220250510_WO3_streamingexample_sparse.pkl`](https://drive.google.com/file/d/12SHIm9h8fIqbv2DLUhQ5FxklfWoIZAFC/view?usp=sharing)
+from Google Drive,
 keep it in a local directory such as `~/Downloads`; do not add it to Git.
 
 Set up the GUI environment and launch the application from the repository root:
