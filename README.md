@@ -55,6 +55,42 @@ Or run the example launcher:
 python examples/run_live_tracker.py
 ```
 
+## Loading an externally downloaded sparse experiment
+
+Large experimental results are distributed separately from this repository.
+For example, after downloading
+`test_sparse_220250510_WO3_streamingexample_sparse.pkl` from its data source,
+keep it in a local directory such as `~/Downloads`; do not add it to Git.
+
+Set up the GUI environment and launch the application from the repository root:
+
+```bash
+uv sync --extra all
+.venv/bin/stem4d-live-tracker --mode synth --fov 128
+```
+
+In the GUI, select **Load Experiment** and choose the downloaded `.pkl` file.
+The loader supports legacy experiment files whose acquisition class was saved
+from a pre-package script, including the WO3 streaming example above.
+
+Some experiment exports store the image data in optional files next to the
+pickle. If they are supplied, keep the following files together, with the same
+base name:
+
+```text
+<experiment>.pkl
+<experiment>_sparse.h5
+<experiment>_sparse_convenient.h5
+<experiment>_nonsparse.h5
+```
+
+The WO3 example stores its sparse CBED records in the pickle itself, so it can
+be loaded with the `.pkl` file alone. Its historical export does not contain
+the Bright Field, Dark Field, or attention-cluster Tracker histories; the GUI
+marks those panels as not recorded. The variation and acquired-position maps
+remain available, and the CBED Viewer displays acquired positions while
+showing an explanatory message for positions with no recorded CBED.
+
 ## Dependency Model
 
 Dependencies are defined in pyproject.toml and split by capability:

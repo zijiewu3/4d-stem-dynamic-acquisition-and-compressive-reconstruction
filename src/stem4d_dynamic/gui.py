@@ -614,16 +614,10 @@ class sparse_sampling_gui(QWidget):
                 return
             if flags['sparse']['Exists']:
                 self.data_model.exp_dataset = data['sparse']
-            else:
-                self.data_model.exp_dataset = {}
             if flags['sparse_convenient']['Exists']:
                 self.data_model.convenient_dataset = data['sparse_convenient']
-            else:
-                self.data_model.convenient_dataset = {}
             if flags['nonsparse']['Exists']:
                 self.data_model.nonsparse_data = data['nonsparse']
-            else:
-                self.data_model.nonsparse_data = []
             
             
             self.vis_tab.update_images()
@@ -1318,11 +1312,16 @@ class LiveDataTracker(QWidget):
                 ax.clear()
                 lbl.canvas.draw_idle()  # Trigger a repaint of the canvas
                 continue
-            if 0 <= idx < len(arr_list):
-                arr = arr_list[idx]
+            if arr_list:
+                # Some historical experiments recorded only a subset of the
+                # display histories.  Keep showing the latest available frame
+                # for each panel instead of blanking it when another history
+                # has advanced further.
+                arr = arr_list[min(idx, len(arr_list) - 1)]
                 if arr is not None and arr.size != 0:
                     # Apply colormap (returns a QImage)
                     ax = lbl.gca()
+                    ax.clear()
                     ax.imshow(arr, cmap=cfg["colormap"])
                     ax.set_title(cfg["title"])
                     ax.axis('off')
@@ -1334,6 +1333,16 @@ class LiveDataTracker(QWidget):
             else:
                 ax = lbl.gca()
                 ax.clear()
+                ax.set_title(cfg["title"])
+                ax.text(
+                    0.5,
+                    0.5,
+                    "Not recorded\nin this experiment",
+                    ha="center",
+                    va="center",
+                    transform=ax.transAxes,
+                )
+                ax.axis('off')
             lbl.canvas.draw_idle()  # Trigger a repaint of the canvas
 
     def update_images(self):
@@ -1540,22 +1549,50 @@ class CBED_viewer(QWidget):
     def _update(self, x, y):
         self.data_model = self.parent.data_model
         self.cbed_ax1.clear()
-        if self.data_model.make_convenient_dataset and self.data_model.acquired_positions_history[-1][y,x] == 1:
-            # cannot use self.data_model.acquired_positions here since convenient_dataset might not be updated yet for newly acquired pixels
-            
-            #self.cbed_ax1.imshow(np.log10(self.data_model.convenient_dataset[y,x]['data']+0.01))
-            if self.data_model.spectral_type == 'cbed':
-                self.cbed_ax1.imshow(contrast_stretch(self.data_model.convenient_dataset[y,x]['data'], self.data_model.cbed_norm_lower, self.data_model.cbed_norm_upper), cmap='gray', alpha=0.8)
-            elif self.data_model.spectral_type == 'eels':
-                self.cbed_ax1.plot(self.data_model.eels_energy_axis, np.sum(np.log10(self.data_model.convenient_dataset[y,x]['data']+1), axis=0), color='black')
+        position = (y, x)
+        cbed_record = self.data_model.convenient_dataset.get(position)
+        if cbed_record is None:
+            cbed_record = self.data_model.exp_dataset.get(position)
+
+        if cbed_record is None:
+            self.cbed_ax1.text(
+                0.5,
+                0.5,
+                "No CBED recorded\nat this position",
+                ha="center",
+                va="center",
+                transform=self.cbed_ax1.transAxes,
+            )
+        elif self.data_model.spectral_type == 'cbed':
+            self.cbed_ax1.imshow(
+                contrast_stretch(
+                    cbed_record['data'],
+                    self.data_model.cbed_norm_lower,
+                    self.data_model.cbed_norm_upper,
+                ),
+                cmap='gray',
+                alpha=0.8,
+            )
+        elif self.data_model.spectral_type == 'eels':
+            self.cbed_ax1.plot(
+                self.data_model.eels_energy_axis,
+                np.sum(np.log10(cbed_record['data'] + 1), axis=0),
+                color='black',
+            )
         self.cbed_ax1.set_title(f'{y},{x}')
 
         self.cbed_ax2.clear()
         if self.data_model.current_backend is not None:
+            impainted_cbed = getattr(self.data_model, 'impainted_cbeds', {}).get(position)
             if self.data_model.spectral_type == 'cbed':
-                self.cbed_ax2.imshow(self.data_model.impainted_cbeds[(y, x)])
-            elif self.data_model.spectral_type == 'eels':
-                self.cbed_ax2.plot(self.data_model.eels_energy_axis, np.sum(self.data_model.impainted_cbeds[(y, x)], axis=0), color='black')
+                if impainted_cbed is not None:
+                    self.cbed_ax2.imshow(impainted_cbed)
+            elif self.data_model.spectral_type == 'eels' and impainted_cbed is not None:
+                self.cbed_ax2.plot(
+                    self.data_model.eels_energy_axis,
+                    np.sum(impainted_cbed, axis=0),
+                    color='black',
+                )
 
 
         self.cbed_canvas.draw_idle()
