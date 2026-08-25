@@ -13,6 +13,7 @@ dask.config.set(pool=ThreadPool(10)) # Number of CPU threads to work
 # data loading/saving libraries
 #import hyperspy.api as hs
 import pickle
+import copy
 import os
 import h5py
 
@@ -1116,6 +1117,35 @@ class DynamicAcquisition:
 dynamic_acquisition = DynamicAcquisition
 
 
+class _LegacyExperimentUnpickler(pickle.Unpickler):
+    """Load acquisition objects saved by pre-package scripts.
+
+    Before this project adopted the package layout, experiments were commonly
+    saved while ``dynamic_acquisition`` was defined in a script run as
+    ``__main__``.  Standard pickle loading cannot resolve that historical
+    module path from the packaged GUI.
+    """
+
+    def find_class(self, module, name):
+        if module == "__main__" and name in {"dynamic_acquisition", "DynamicAcquisition"}:
+            return DynamicAcquisition
+        return super().find_class(module, name)
+
+
+def _migrate_legacy_experiment(acquisition):
+    """Supply defaults for settings introduced after a saved experiment.
+
+    Saved acquisition objects are intentionally allowed to retain their older
+    schema.  Fill only missing fields so the current GUI can render and edit
+    them, without overwriting any setting or acquired data in the experiment.
+    """
+
+    for attribute, default in DynamicAcquisition().__dict__.items():
+        if not hasattr(acquisition, attribute):
+            setattr(acquisition, attribute, copy.deepcopy(default))
+    return acquisition
+
+
 def _load_position_dictionary(filename):
     loaded_dict = {}
     with h5py.File(filename, 'r') as h5f:
@@ -1148,7 +1178,9 @@ def load_from_file(filename):
     if os.path.exists(class_filename):
         flags["Class"] = {"Exists": True}
         with open(class_filename, 'rb') as file:
-            data["object"] = pickle.load(file)
+            data["object"] = _migrate_legacy_experiment(
+                _LegacyExperimentUnpickler(file).load()
+            )
     else:
         flags["Class"] = {"Exists": False}
 
